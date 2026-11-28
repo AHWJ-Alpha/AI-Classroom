@@ -16,7 +16,7 @@ class EventOutboxTest {
     private fun event(
         type: EventType = EventType.COMPLETED,
         conv: String = "conv-a",
-        id: String = EventOutbox.eventIdOf(runId, projectId, type),
+        id: String = EventOutbox.eventIdOf(runId, projectId, type, 3),
     ) = ClassroomEvent(
         eventId = id, sourceConversationId = conv, projectId = projectId,
         projectTitle = "Python 面向对象", runId = runId, workVersion = 3,
@@ -51,11 +51,28 @@ class EventOutboxTest {
     }
 
     @Test
-    fun `不同 run 的完成事件各自保留`() {
+    fun `同一版本同一类型只留一张卡 不同 run 不再重复`() {
+        // 真机 bug：每次点生成、每次恢复都新建 run，而 eventId 用 runId 做键，
+        // 于是同一个失败反复刷进对话（实测 FAILED ver=4 出现两次、ver=1..6 各一张）。
         val store = InMemoryStore()
         EventOutbox.enqueue(store, event())
-        EventOutbox.enqueue(store, event(id = EventOutbox.eventIdOf(RunId("r2"), projectId, EventType.COMPLETED)))
-        assertEquals(2, EventOutbox.pending(store, "conv-a").size)
+        // 另一个 run、同一个项目与版本：不该再多一张。
+        EventOutbox.enqueue(
+            store,
+            event(id = EventOutbox.eventIdOf(RunId("r2"), projectId, EventType.COMPLETED, 3)),
+        )
+        assertEquals(1, EventOutbox.pending(store, "conv-a").size, "同一版本只提示一次")
+    }
+
+    @Test
+    fun `版本不同就是新的一张卡`() {
+        val store = InMemoryStore()
+        EventOutbox.enqueue(store, event())
+        EventOutbox.enqueue(
+            store,
+            event(id = EventOutbox.eventIdOf(RunId("r2"), projectId, EventType.COMPLETED, 4)),
+        )
+        assertEquals(2, EventOutbox.pending(store, "conv-a").size, "版本推进后该有新卡")
     }
 
     @Test

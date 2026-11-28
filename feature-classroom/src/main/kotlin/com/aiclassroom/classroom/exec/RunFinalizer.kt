@@ -53,7 +53,8 @@ object RunFinalizer {
             null
         } else {
             val event = ClassroomEvent(
-                eventId = EventOutbox.eventIdOf(run?.id, project.id, type),
+                // 用「项目 + 版本 + 类型」做键：同一版本只提示一次，不随 run 反复刷屏。
+                eventId = EventOutbox.eventIdOf(run?.id, project.id, type, project.workVersion),
                 sourceConversationId = conversationId,
                 projectId = project.id,
                 projectTitle = project.title,

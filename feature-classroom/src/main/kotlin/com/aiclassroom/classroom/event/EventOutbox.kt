@@ -30,10 +30,19 @@ object EventOutbox {
         store.pendingEvents(sourceConversationId)
 
     /**
-     * 稳定的 eventId：同一个 run 的同类终态只对应一张卡。
+     * 稳定的 eventId：同一项目、同一正式版本、同一类型只对应一张卡。
      *
-     * 用它而不是随机 id，是为了「重复回调 / 重启重放」不会多出第二条结果。
+     * 以前用 runId 做键，而每次点生成、每次恢复都会新建 run，
+     * 于是同一个失败会反复刷进对话：真机上看到 FAILED ver=4 出现两次
+     * （两个不同 run）、ver=1..6 各来一张，用户每次进对话都被这堆失败卡糊一脸。
+     *
+     * 用「版本 + 类型」做键：同一版本只提示一次。真要让用户重试后再看结果，
+     * 成功提交会让 workVersion 递增，自然又是一张新卡。
      */
-    fun eventIdOf(runId: RunId?, projectId: ProjectId, type: EventType): String =
-        (runId?.value ?: "no-run") + "|" + projectId.value + "|" + type.name
+    fun eventIdOf(
+        runId: RunId?,
+        projectId: ProjectId,
+        type: EventType,
+        workVersion: Int = 0,
+    ): String = projectId.value + "|" + workVersion + "|" + type.name
 }
