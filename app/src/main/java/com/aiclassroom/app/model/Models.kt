@@ -23,6 +23,13 @@ internal data class ChatMessage(
     val toolCallsJson: String? = null,
     val toolCallId: String? = null,
     val images: List<String> = emptyList(),
+    /**
+     * AI 用 write_file 生成的文件（绝对路径）。
+     *
+     * 和 images 分开存：图片走全屏看图 + 存到相册，文件走「导出 / 分享」，
+     * 两者的渲染与操作都不一样，混在一起会让界面很难判断该给哪种入口。
+     */
+    val files: List<String> = emptyList(),
     /** 空列表为作者对话；角色模式使用角色卡文件名作为稳定标识。 */
     val audience: List<String> = emptyList(),
     /**

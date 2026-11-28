@@ -10,6 +10,8 @@ import org.json.JSONObject
 
 internal fun ChatMessage.toMessageJson(): JSONObject = JSONObject().put("role", role).put("text", text).apply {
     if (images.isNotEmpty()) put("images", JSONArray(images))
+    // AI 用 write_file 生成的文件路径；旧存档没有这个键，读成空列表即可。
+    if (files.isNotEmpty()) put("files", JSONArray(files))
     if (audience.isNotEmpty()) put("audience", JSONArray(audience))
     // 结构化任务卡：旧存档没有这个键，读成 null 即可。
     classroomEvent?.let { e ->
@@ -28,6 +30,7 @@ internal fun JSONArray?.toMessages(): List<ChatMessage> = if (this == null) empt
         ChatMessage(
             item.optString("role"), item.optString("text"),
             images = item.optJSONArray("images").toStrings().filter { it.isNotBlank() },
+            files = item.optJSONArray("files").toStrings().filter { it.isNotBlank() },
             audience = item.optJSONArray("audience").toStrings().filter { it.isNotBlank() },
             classroomEvent = item.optJSONObject("classroomEvent")?.let { e ->
                 ClassroomEventRef(

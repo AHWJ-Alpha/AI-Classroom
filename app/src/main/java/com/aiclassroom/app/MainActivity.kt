@@ -643,6 +643,8 @@ private fun AIClassroomApp(
     // 做成 state 是为了「保存 → registry 重建 → AI 立刻能调」，不用重启 app。
     var customToolsJson by remember { mutableStateOf(store.loadCustomTools()) }
     val imageSink = remember { ImageSinkImpl(context) }
+    // AI 本轮要附加到回复上的文件：write_file 往里写，回复落定后 drain 出来挂到那条 assistant 消息。
+    val turnFiles = remember { com.aiclassroom.app.TurnFileBuffer() }
     // AI 本轮要附加到回复上的图片：send_image 往里写，回复落定后 drain 出来挂到那条 assistant 消息。
     // 只活在内存里，不进存档；同一时刻只有一轮回复在跑（isLoading 闸门），所以一个实例就够。
     val turnImages = remember { TurnImageBuffer() }
@@ -1472,6 +1474,8 @@ private fun AIClassroomApp(
             registerCustomTools(this, { CustomToolSpec.listFromJson(customToolsJson) }, imageSink)
             // 主动发图放在自定义插件之后注册：同名的自定义工具顶不掉它，也就绕不过下面那道生图总开关。
             register(SendImageTool(turnImages, filesDir = { context.filesDir }))
+            // 让模型能把内容写成真正的文件：以前只能打在聊天里，用户想存成 txt 只能手动复制。
+            register(WriteFileTool(context, filesDir = { context.filesDir }, buffer = turnFiles))
             gateTools("send_image", { imageToolsEnabled }, "生图插件已在设置里关闭，本次没有发送任何图片；需要发图请到「设置 → 插件 → 生图」打开开关。")
             // 视频工具走自己的开关：抽帧吃 CPU，用户要能单独关掉，不必连生图一起关。
             gateTools("video_", { videoToolsEnabled }, "视频插件已在设置里关闭，本次没有读取任何视频文件、也没有抽帧；需要视频工具请到「设置 → 插件 → 视频工具」打开开关。")
@@ -1744,6 +1748,10 @@ private fun AIClassroomApp(
             ),
         )
         isLoading = true
+        // 新一轮开始：清掉上一轮可能残留的待附加文件，本轮 write_file 会重新往里写。
+        turnFiles.clear()
+        // 新一轮开始：清掉上一轮可能残留的待附加文件，本轮 write_file 会重新往里写。
+        turnFiles.clear()
         // 新一轮开始：清掉上一轮可能残留的待附加图片，本轮 send_image 会重新往里写。
         turnImages.clear()
         scope.launch {
@@ -1814,9 +1822,11 @@ private fun AIClassroomApp(
             // 本轮 send_image 攒下的图片跟着这条回复一起落定；只发图不打字时正文可能为空，这是合法的。
             val attachedImages = turnImages.drain(room.messages[assistantIndex].images)
             val finalText = if (attachedImages.isNotEmpty() && (visibleResult == NO_CONTENT_REPLY || visibleResult.isBlank())) "" else visibleResult
+            val attachedFiles = turnFiles.drain()
             room.messages[assistantIndex] = room.messages[assistantIndex].copy(
                 text = filterNsfw(finalText, room.config.efficientMode),
-                images = attachedImages
+                images = attachedImages,
+                files = attachedFiles,
             )
             detectedExam?.let { detected ->
                 val snapshot = detected.withComposeState()
@@ -3979,6 +3989,110 @@ private fun MessageImages(images: List<String>, palette: AppPalette, allowFullSc
     }
 }
 
+/**
+ * AI 生成的文件列表。
+ *
+ * 文件落在 filesDir/exports（应用私有），用户用文件管理器看不到，
+ * 所以每个文件都直接给「导出 / 分享」两个按钮，不需要再点进二级页。
+ */
+@Composable
+private fun MessageFiles(files: List<String>, palette: AppPalette) {
+    if (files.isEmpty()) return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    Column(
+        Modifier.fillMaxWidth().padding(top = DesignTokens.Spacing.Xs),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.Xs),
+    ) {
+        files.forEach { entry ->
+            val file = remember(entry) { File(entry) }
+            var notice by remember(entry) { mutableStateOf("") }
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(palette.card, RoundedCornerShape(DesignTokens.Radius.Card))
+                    .border(DesignTokens.Border.Hairline, palette.outline, RoundedCornerShape(DesignTokens.Radius.Card))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.Folder, contentDescription = null, tint = palette.muted, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(file.name, color = palette.ink, fontSize = DesignTokens.Type.Small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val size = if (file.isFile) file.length() else 0L
+                    Text(
+                        if (size <= 0L) "文件不在或为空" else humanSize(size),
+                        color = palette.muted,
+                        fontSize = DesignTokens.Type.Caption,
+                    )
+                    if (notice.isNotBlank()) {
+                        Text(notice, color = palette.muted, fontSize = DesignTokens.Type.Caption)
+                    }
+                }
+                TextButton(onClick = {
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) { exportFileToDownloads(context, file) }
+                        notice = result ?: "已导出到「下载/AIClassroom」"
+                    }
+                }) { Text("导出") }
+                TextButton(onClick = { shareFile(context, file) }) { Text("分享") }
+            }
+        }
+    }
+}
+
+/** 人类可读的大小：只给用户一个「这文件多大」的直觉，不追求精确。 */
+private fun humanSize(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / 1024.0 / 1024.0)
+    bytes >= 1024 -> String.format("%.1f KB", bytes / 1024.0)
+    else -> bytes.toString() + " B"
+}
+
+/** 把文件补一份到系统「下载」目录；返回 null 表示成功。 */
+private fun exportFileToDownloads(context: android.content.Context, file: File): String? = runCatching {
+    if (!file.isFile) return "文件不在了：" + file.name
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, file.name)
+            put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+            put(
+                android.provider.MediaStore.Downloads.RELATIVE_PATH,
+                android.os.Environment.DIRECTORY_DOWNLOADS + "/AIClassroom",
+            )
+            put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: return "无法在下载目录创建文件"
+        resolver.openOutputStream(uri)?.use { sink -> file.inputStream().use { it.copyTo(sink) } }
+            ?: return "无法写入下载目录"
+        values.clear()
+        values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        return null
+    }
+    val external = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+        ?: return "这台设备没有可用的外部存储"
+    if (!external.isDirectory && !external.mkdirs()) return "无法创建导出目录"
+    file.copyTo(File(external, file.name), overwrite = true)
+    "已导出到 " + File(external, file.name).absolutePath
+}.getOrElse { "导出失败：" + (it.message ?: it.javaClass.simpleName) }
+
+/** 用系统分享面板发出去：微信、邮件、其他应用都行。 */
+private fun shareFile(context: android.content.Context, file: File) {
+    if (!file.isFile) return
+    runCatching {
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context, context.packageName + ".fileprovider", file,
+        )
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "application/octet-stream"
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(android.content.Intent.createChooser(intent, "分享文件"))
+    }
+}
+
 /** 网格里的一格：方形裁切 + 说明文字放在格子下方（说明也参与网格，所以和方图同宽）。 */
 @Composable
 private fun MessageImageThumbnail(entry: String, palette: AppPalette, allowFullScreen: Boolean, modifier: Modifier = Modifier) {
@@ -4104,6 +4218,9 @@ private fun MessageCard(
                 Spacer(Modifier.height(DesignTokens.Spacing.Xs))
                 if (message.text.isNotBlank()) Text(message.text, style = DesignTokens.TextStyles.Body, color = palette.ink)
                 MessageImages(message.images, palette)
+                // AI 用 write_file 生成的文件：只存了私有路径，用户自己找不到，
+                // 所以每个都配「导出 / 分享」两个显式入口。
+                MessageFiles(message.files, palette)
             }
         }
     } else {
@@ -4150,6 +4267,9 @@ private fun MessageCard(
                     }
                     // AI 用 send_image 附加的图片，排在正文下方、插件装饰之上。
                     MessageImages(message.images, palette)
+                    // AI 用 write_file 生成的文件：只存了私有路径，用户自己找不到，
+                    // 所以每个都配「导出 / 分享」两个显式入口。
+                    MessageFiles(message.files, palette)
                     // MESSAGE_BODY_TAIL：每条 AI 消息正文下方的插件装饰（无插件时不组合、不建对象）。
                     if (pluginMessageTail.isNotEmpty()) {
                         val messageContext = remember(message.text, index) {
@@ -4904,6 +5024,9 @@ private fun SimpleMessageCard(message: ChatMessage, palette: AppPalette, mentorN
                 Spacer(Modifier.height(DesignTokens.Spacing.Xs))
                 if (message.text.isNotBlank()) Text(message.text, style = DesignTokens.TextStyles.Body, color = palette.ink)
                 MessageImages(message.images, palette)
+                // AI 用 write_file 生成的文件：只存了私有路径，用户自己找不到，
+                // 所以每个都配「导出 / 分享」两个显式入口。
+                MessageFiles(message.files, palette)
             }
         }
     } else {
@@ -4931,6 +5054,9 @@ private fun SimpleMessageCard(message: ChatMessage, palette: AppPalette, mentorN
                 ) {
                     if (message.text.isNotBlank()) MarkdownText(message.text)
                     MessageImages(message.images, palette)
+                    // AI 用 write_file 生成的文件：只存了私有路径，用户自己找不到，
+                    // 所以每个都配「导出 / 分享」两个显式入口。
+                    MessageFiles(message.files, palette)
                 }
             }
         }
