@@ -267,6 +267,7 @@ import com.aiclassroom.feature.exam.packExamAnswers
 import com.aiclassroom.feature.exam.stripExamBlock
 import com.aiclassroom.feature.exam.tool.ToolHandler
 import com.aiclassroom.feature.exam.tool.ToolRegistry
+import com.aiclassroom.app.permission.applyPermissions
 import com.aiclassroom.feature.exam.tool.ToolResult
 import com.aiclassroom.feature.exam.tool.config.registerConfigTools
 import com.aiclassroom.feature.exam.tool.exam.registerExamTools
@@ -643,6 +644,22 @@ private fun AIClassroomApp(
     // 做成 state 是为了「保存 → registry 重建 → AI 立刻能调」，不用重启 app。
     var customToolsJson by remember { mutableStateOf(store.loadCustomTools()) }
     val imageSink = remember { ImageSinkImpl(context) }
+    // ---- 工具权限 ----
+    // 三档：拒绝 / 每次询问 / 直接放行。默认值见 ToolPermissions.DEFAULTS。
+    val permissionStore = remember { com.aiclassroom.app.permission.PermissionStore(
+        context.getSharedPreferences("ai_classroom_14", android.content.Context.MODE_PRIVATE),
+    ) }
+    var permissionRules by remember { mutableStateOf(permissionStore.load()) }
+    // 待确认的调用：模型发起 ASK 级工具时挂在这里，界面渲染确认框。
+    var pendingApproval by remember { mutableStateOf<com.aiclassroom.app.permission.PendingApproval?>(null) }
+    // 权限设置面板开关：设置页按钮点开它。
+    var showPermissionPanel by remember { mutableStateOf(false) }
+    val permissionGate = remember {
+        com.aiclassroom.app.permission.PermissionGate(
+            rules = { permissionRules },
+            onAsk = { pendingApproval = it },
+        )
+    }
     // AI 本轮要附加到回复上的文件：write_file 往里写，回复落定后 drain 出来挂到那条 assistant 消息。
     val turnFiles = remember { com.aiclassroom.app.TurnFileBuffer() }
     // AI 本轮要附加到回复上的图片：send_image 往里写，回复落定后 drain 出来挂到那条 assistant 消息。
@@ -1486,6 +1503,13 @@ private fun AIClassroomApp(
         if (toolRegistry.all().isEmpty()) null else toolsJsonOf(toolRegistry)
     }
 
+    // 权限闸门必须最后套：此时所有工具（内置 / 插件 / 自定义 / 视频 / 网络）都已注册，
+    // 套在最外层才能保证「新加的工具忘了加开关」这类漏洞不再出现。
+    // 它不改 toolsJson —— 工具仍照常出现在模型的工具列表里，只是执行前多一道判定。
+    LaunchedEffect(toolRegistry, permissionRules) {
+        toolRegistry.applyPermissions(permissionGate) { permissionRules }
+    }
+
     // 验收用的一次性自查：adb 带 --ez web_selftest true 启动才会跑，正常使用走不到这里。
     // 走 toolRegistry.dispatch 这条与线上完全相同的路径，所以能证明「注册 → 闸门 → 引擎」整条链接通。
     LaunchedEffect(Unit) {
@@ -1729,6 +1753,19 @@ private fun AIClassroomApp(
     fun sendMessage(seed: String? = null, allowExamTrigger: Boolean = true, images: List<String> = emptyList()) {
         val text = (seed ?: input).trim()
         if (text.isBlank() || isLoading) return
+          // 先看这句话是不是在改权限。命中就地生效、直接回一条确认，不进模型，
+          // 省一次调用；没命中就当普通消息继续往下走。
+          com.aiclassroom.app.permission.NaturalLanguagePermissionParser.parse(text)?.let { parsed ->
+              val merged = permissionRules.associateBy { it.pattern }.toMutableMap()
+              parsed.rules.forEach { merged[it.pattern] = it }
+              val next = merged.values.toList()
+              permissionStore.save(next)
+              permissionRules = next
+              current.messages.add(scopedMessage(current.config, "assistant", "好，已更新权限：" + parsed.echo))
+              persist("权限已更新")
+              input = ""
+              return
+          }
         val room = current
         val roomIndex = classIndex
         val isFirstConversation = room.messages.isEmpty()
@@ -2442,7 +2479,7 @@ private fun AIClassroomApp(
                         jumpToMessageIndex = index
                         tab = Tab.Class
                     }
-                    Tab.Knowledge -> KnowledgeScreen(current.files) { persist("知识库已保存") }
+                    Tab.Knowledge -> KnowledgeScreen(current.files, onOpenPermissions = { showPermissionPanel = true }) { persist("知识库已保存") }
                     Tab.Model -> ModelScreen(
                         characterCards = current.files.filter { it.kind == "character_card" },
                         pluginUserImages = uiUserImages,
@@ -2911,6 +2948,39 @@ private fun AIClassroomApp(
         )
     }
     }
+  // 工具权限设置面板：和确认框共享同一份规则，任何 tab 下都能开。
+  // 不做折叠 —— 条目只有 8 行，藏起来反而让人不知道 AI 能做什么。
+  if (showPermissionPanel) {
+      AlertDialog(
+          onDismissRequest = { showPermissionPanel = false },
+          title = { Text("AI 工具权限") },
+          text = {
+              Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                  PermissionSettingsSection(permissionRules) { pattern, permission ->
+                      permissionRules = permissionStore.update(pattern, permission)
+                  }
+              }
+          },
+          confirmButton = { TextButton(onClick = { showPermissionPanel = false }) { Text("关闭") } },
+      )
+  }
+
+  // 工具权限确认框：模型要执行 ASK 级工具时挂在这里。
+  // 放在 AIClassroomApp 最外层，任何 tab 下都能弹出来。
+  pendingApproval?.let { request ->
+      ToolApprovalDialog(request) { allow, remember ->
+          if (remember) {
+              val next = permissionStore.update(
+                  request.toolName,
+                  if (allow) com.aiclassroom.app.permission.ToolPermission.ALLOW
+                  else com.aiclassroom.app.permission.ToolPermission.DENY,
+              )
+              permissionRules = next
+          }
+          pendingApproval = null
+          request.resolve(allow)
+      }
+  }
     }
     }
 }
@@ -5453,7 +5523,12 @@ private fun MemoryMindMap(chapters: List<ConversationChapter>, onJump: (Int) -> 
 
 
 @Composable
-private fun KnowledgeScreen(files: MutableList<KnowledgeFile>, onSave: () -> Unit) {
+private fun KnowledgeScreen(
+    files: MutableList<KnowledgeFile>,
+    /** 打开 AI 工具权限面板：权限是「AI 能做什么」的总开关，放在知识库页最自然。 */
+    onOpenPermissions: () -> Unit = {},
+    onSave: () -> Unit,
+) {
     val context = LocalContext.current
     val view = LocalView.current
     var viewing by remember { mutableStateOf<KnowledgeFile?>(null) }
@@ -5521,6 +5596,8 @@ private fun KnowledgeScreen(files: MutableList<KnowledgeFile>, onSave: () -> Uni
                 // 这里给一个总入口：列出所有可导出的文件，一键导出或分享。
                 var showFiles by remember { mutableStateOf(false) }
                 OutlinedButton(onClick = { showFiles = true }, shape = AppShapes.button) { Text("导出应用内文件") }
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(onClick = onOpenPermissions, shape = AppShapes.button) { Text("AI 工具权限") }
                 if (showFiles) {
                     AppFilesDialog(filesDir = context.filesDir, onDismiss = { showFiles = false })
                 }
@@ -8626,4 +8703,107 @@ private fun scanUserFiles(root: File): List<File> {
     }
     walk(root, 0)
     return found.sortedByDescending { it.lastModified() }.take(50)
+}
+
+/**
+ * 工具权限确认框。
+ *
+ * 模型要执行 ASK 级工具时弹出。三个按钮对应三种意图：
+ * 这次允许 / 这次拒绝 / 以后都别问（写进规则）。
+ */
+@Composable
+private fun ToolApprovalDialog(
+    request: com.aiclassroom.app.permission.PendingApproval,
+    onDecide: (allow: Boolean, remember: Boolean) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { onDecide(false, false) },
+        title = { Text("允许这次操作？") },
+        text = {
+            Column {
+                Text(request.description, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "工具：" + request.toolName,
+                    fontSize = DesignTokens.Type.Small,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "拒绝的话模型会收到一条说明，它不会重复尝试同一个操作。",
+                    fontSize = DesignTokens.Type.Caption,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onDecide(true, false) }) { Text("允许这次") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onDecide(false, true) }) { Text("以后都拒绝") }
+                TextButton(onClick = { onDecide(false, false) }) { Text("拒绝") }
+            }
+        },
+    )
+}
+
+/**
+ * 权限规则设置区块。
+ *
+ * 用户也可以不用这里 —— 直接在对话里说「联网每次都问我」就行，
+ * 但设置页要有一个能看见当前状态的地方，否则用户不知道 AI 能做什么。
+ */
+@Composable
+private fun PermissionSettingsSection(
+    rules: List<com.aiclassroom.app.permission.PermissionRule>,
+    onChange: (String, com.aiclassroom.app.permission.ToolPermission) -> Unit,
+) {
+    Column {
+        Text("AI 工具权限", fontWeight = FontWeight.Bold)
+        Text(
+            "也可以在对话里直接说「联网每次都问我」「写文件不用问了」。",
+            fontSize = DesignTokens.Type.Caption,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        val labels = mapOf(
+            "web_" to "联网 / 搜索",
+            "write_file" to "写文件",
+            "send_image" to "发送图片",
+            "generate_image" to "生成图片",
+            "video_" to "读取视频",
+            "plugin_install" to "安装插件",
+            "exam_" to "考试工具",
+            "media_" to "读取音乐",
+        )
+        rules.sortedBy { it.pattern }.forEach { rule ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    labels[rule.pattern] ?: rule.pattern,
+                    fontSize = DesignTokens.Type.Small,
+                    modifier = Modifier.weight(1f),
+                )
+                listOf(
+                    com.aiclassroom.app.permission.ToolPermission.DENY to "拒绝",
+                    com.aiclassroom.app.permission.ToolPermission.ASK to "每次问",
+                    com.aiclassroom.app.permission.ToolPermission.ALLOW to "直接做",
+                ).forEach { (permission, label) ->
+                    val selected = rule.permission == permission
+                    TextButton(onClick = { onChange(rule.pattern, permission) }) {
+                        Text(
+                            label,
+                            fontSize = DesignTokens.Type.Caption,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
