@@ -4029,6 +4029,10 @@ private fun ImageFullScreenDialog(path: String, palette: AppPalette, onClose: ()
     }
     var scale by remember(path) { mutableStateOf(1f) }
     var pan by remember(path) { mutableStateOf(Offset.Zero) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // 导出结果就地提示：全屏看图是 Dialog，Toast 容易被盖住。
+    var exportNotice by remember(path) { mutableStateOf("") }
     Dialog(onDismissRequest = onClose) {
         Box(
             Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.94f))

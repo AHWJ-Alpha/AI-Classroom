@@ -98,6 +98,36 @@ class ImageSinkImpl(private val context: Context) : ImageSink {
      * Android 10+ 走 MediaStore + RELATIVE_PATH，不需要任何存储权限；
      * 低版本要写公共目录必须先申请权限，索性只在 10+ 补相册。
      */
+    /**
+     * 把已经在私有目录里的一张图补进系统相册。
+     *
+     * 对话里的图片只存在 filesDir/images（应用私有），用户用文件管理器看不到、
+     * 也没法长按另存。这里给全屏看图一个显式导出入口。
+     * 返回 null 表示成功，否则是给用户看的原因。
+     */
+    fun exportToGallery(file: File): String? = runCatching {
+        if (!file.isFile) return "图片文件不在了：" + file.name
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            // 低版本写公共目录需要存储权限；不为了一个导出入口去申请，
+            // 改为把文件复制到应用外部目录，用户能用文件管理器找到。
+            val external = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+                ?: return "这台设备没有可用的外部存储"
+            if (!external.isDirectory && !external.mkdirs()) return "无法创建导出目录"
+            val target = File(external, file.name)
+            file.copyTo(target, overwrite = true)
+            return "已导出到 " + target.absolutePath
+        }
+        addToGallery(file, mimeOf(file))
+        null
+    }.getOrElse { "导出失败：" + (it.message ?: it.javaClass.simpleName) }
+
+    private fun mimeOf(file: File): String = when (file.extension.lowercase()) {
+        "jpg", "jpeg" -> "image/jpeg"
+        "webp" -> "image/webp"
+        "gif" -> "image/gif"
+        else -> "image/png"
+    }
+
     private fun addToGallery(file: File, mime: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val resolver = context.contentResolver
