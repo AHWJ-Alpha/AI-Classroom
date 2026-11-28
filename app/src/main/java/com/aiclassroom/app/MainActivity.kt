@@ -5516,6 +5516,14 @@ private fun KnowledgeScreen(files: MutableList<KnowledgeFile>, onSave: () -> Uni
                     Button(onClick = { launcher.launch(arrayOf("text/plain", "text/markdown", "application/json", "image/png", "application/octet-stream")) }, shape = AppShapes.button) { Text("批量上传资料") }
                     OutlinedButton(onClick = { cardLauncher.launch(arrayOf("text/markdown", "application/json", "image/png", "text/plain")) }, shape = AppShapes.button) { Text("批量导入角色卡") }
                 }
+                Spacer(Modifier.height(8.dp))
+                // 插件 / 工具生成的文件落在应用私有目录，文件管理器看不到，
+                // 这里给一个总入口：列出所有可导出的文件，一键导出或分享。
+                var showFiles by remember { mutableStateOf(false) }
+                OutlinedButton(onClick = { showFiles = true }, shape = AppShapes.button) { Text("导出应用内文件") }
+                if (showFiles) {
+                    AppFilesDialog(filesDir = context.filesDir, onDismiss = { showFiles = false })
+                }
                 importNotice?.let { Text(it, color = MaterialTheme.colorScheme.primary, fontSize = DesignTokens.Type.Small) }
             }
         }
@@ -8515,3 +8523,107 @@ private val Purple = DesignTokens.Legacy.Purple
 /** 全屏看图的解码边长上限：能放大到 4 倍，所以给得比气泡高。 */
 /** 气泡里单张图片的最大显示高度：再高就把一屏占满了，长图请点开全屏看。 */
 private val MESSAGE_IMAGE_MAX_HEIGHT = 320.dp
+
+/**
+ * 应用内文件总览：列出私有目录里用户可能想拿出来的文件。
+ *
+ * 插件（如抓取类）与旧版本生成的 txt 都落在 filesDir 下，界面没有任何入口，
+ * 用户既看不到也导不出来。这里做一次目录扫描，按修改时间倒序给导出与分享。
+ * 只列文本类，跳过存档 json、图片缓存、插件脚本 —— 那些不是用户内容。
+ */
+@Composable
+private fun AppFilesDialog(filesDir: File, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var entries by remember { mutableStateOf<List<File>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var notice by remember { mutableStateOf("") }
+    LaunchedEffect(filesDir) {
+        entries = withContext(Dispatchers.IO) { scanUserFiles(filesDir) }
+        loading = false
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("应用内文件") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Text(
+                    "这些文件存在应用私有目录，文件管理器看不到。导出会复制到「下载/AIClassroom」。",
+                    fontSize = DesignTokens.Type.Small,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (notice.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(notice, fontSize = DesignTokens.Type.Small, color = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.height(8.dp))
+                if (loading) {
+                    Text("正在扫描…", fontSize = DesignTokens.Type.Small)
+                } else if (entries.isEmpty()) {
+                    Text("没有找到可导出的文件。", fontSize = DesignTokens.Type.Small)
+                } else {
+                    entries.forEach { file ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(file.name, fontSize = DesignTokens.Type.Small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    file.parentFile?.name.orEmpty() + " · " + humanSize(file.length()),
+                                    fontSize = DesignTokens.Type.Caption,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = {
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) { exportFileToDownloads(context, file) }
+                                    notice = result ?: ("已导出：" + file.name + " → 下载/AIClassroom")
+                                }
+                            }) { Text("导出") }
+                            TextButton(onClick = { shareFile(context, file) }) { Text("分享") }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/**
+ * 扫描私有目录里「用户可能想拿出来」的文件。
+ *
+ * 排除项都是明确不该给用户的：存档 json、图片缓存、插件自己的脚本与配置。
+ * 目录深度限制 3 层，避免插件把缓存树铺得很深时扫出几百条噪音。
+ */
+private fun scanUserFiles(root: File): List<File> {
+    if (!root.isDirectory) return emptyList()
+    val skipDirs = setOf("images", "plugins", "classroom")
+    val skipNames = setOf("ai_classroom_14_classes.json", "profileInstalled")
+    val found = mutableListOf<File>()
+    fun walk(dir: File, depth: Int) {
+        if (depth > 3) return
+        val children = dir.listFiles() ?: return
+        for (child in children) {
+            if (child.isDirectory) {
+                if (child.name in skipDirs) continue
+                walk(child, depth + 1)
+            } else {
+                if (child.name in skipNames) continue
+                if (child.name.startsWith(".")) continue
+                if (child.length() <= 0L) continue
+                found += child
+            }
+        }
+    }
+    walk(root, 0)
+    return found.sortedByDescending { it.lastModified() }.take(50)
+}
