@@ -112,6 +112,19 @@ object NaturalLanguagePermissionParser {
     private val ASK_WORDS = listOf("每次都问", "每次问", "先问", "问我", "确认", "询问")
     private val DENY_WORDS = listOf("别用", "不要用", "关掉", "禁用", "不许", "禁止", "拒绝")
 
+    /**
+     * 只解析「动作」：允许 / 询问 / 拒绝，不管目标是谁。
+     *
+     * 系统能力那一侧自己匹配目标（相册 / 定位 / 麦克风…），
+     * 所以这里把动作单独暴露出来，两边共用同一套措辞。
+     */
+    fun parseIntent(text: String): ToolPermission? = when {
+        DENY_WORDS.any { text.contains(it) } -> ToolPermission.DENY
+        ASK_WORDS.any { text.contains(it) } -> ToolPermission.ASK
+        ALLOW_WORDS.any { text.contains(it) } -> ToolPermission.ALLOW
+        else -> null
+    }
+
     /** 一次解析结果；[rules] 为空表示没听懂。 */
     data class Parsed(val rules: List<PermissionRule>, val echo: String)
 

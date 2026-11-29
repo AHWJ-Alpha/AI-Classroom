@@ -654,6 +654,24 @@ private fun AIClassroomApp(
     var pendingApproval by remember { mutableStateOf<com.aiclassroom.app.permission.PendingApproval?>(null) }
     // 权限设置面板开关：设置页按钮点开它。
     var showPermissionPanel by remember { mutableStateOf(false) }
+    // 系统权限：一次只请求一项。记录「问过哪些」，用来区分「还能弹」与「被拒绝」。
+    var everAskedCaps by remember { mutableStateOf(setOf<String>()) }
+    var requestingCap by remember { mutableStateOf<com.aiclassroom.app.permission.SystemCapability?>(null) }
+    val capLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { granted ->
+        // 不管结果如何都记成「问过」：下次状态就是 GRANTED 或 BLOCKED，不再是未授权。
+        requestingCap?.let { cap ->
+            everAskedCaps = everAskedCaps + cap.name
+            val allGranted = granted.values.all { it }
+            if (!allGranted) {
+                // 用户没给：把这一项在 AI 侧降成 DENY，避免模型一直以为能用。
+                val pattern = com.aiclassroom.app.permission.SystemCapabilityRules.patternOf(cap)
+                permissionRules = permissionStore.update(pattern, com.aiclassroom.app.permission.ToolPermission.DENY)
+            }
+        }
+        requestingCap = null
+    }
     val permissionGate = remember {
         com.aiclassroom.app.permission.PermissionGate(
             rules = { permissionRules },
@@ -1755,6 +1773,37 @@ private fun AIClassroomApp(
         if (text.isBlank() || isLoading) return
           // 先看这句话是不是在改权限。命中就地生效、直接回一条确认，不进模型，
           // 省一次调用；没命中就当普通消息继续往下走。
+          // 系统权限：先看这句话是不是在说相册 / 定位 / 麦克风这类。
+          // 与工具权限分开解析，避免「视频」被当成「相册」这类误判。
+          val sysCaps = com.aiclassroom.app.permission.SystemCapabilityAliases.match(text)
+          val sysIntent = com.aiclassroom.app.permission.NaturalLanguagePermissionParser
+              .parseIntent(text)
+          if (sysCaps.isNotEmpty() && sysIntent != null) {
+              val merged = permissionRules.associateBy { it.pattern }.toMutableMap()
+              sysCaps.forEach { cap ->
+                  val pattern = com.aiclassroom.app.permission.SystemCapabilityRules.patternOf(cap)
+                  merged[pattern] = com.aiclassroom.app.permission.PermissionRule(pattern, sysIntent)
+              }
+              val next = merged.values.toList()
+              permissionStore.save(next)
+              permissionRules = next
+              val action = when (sysIntent) {
+                  com.aiclassroom.app.permission.ToolPermission.ALLOW -> "不再询问"
+                  com.aiclassroom.app.permission.ToolPermission.ASK -> "每次询问"
+                  com.aiclassroom.app.permission.ToolPermission.DENY -> "直接拒绝"
+              }
+              val names = sysCaps.joinToString("、") { it.label }
+              current.messages.add(
+                  scopedMessage(
+                      current.config, "assistant",
+                      "好，已更新权限：" + names + " → " + action +
+                          "。真正使用前还需要在「AI 工具权限」里点授权，让系统同意。",
+                  ),
+              )
+              persist("权限已更新")
+              input = ""
+              return
+          }
           com.aiclassroom.app.permission.NaturalLanguagePermissionParser.parse(text)?.let { parsed ->
               val merged = permissionRules.associateBy { it.pattern }.toMutableMap()
               parsed.rules.forEach { merged[it.pattern] = it }
@@ -2959,6 +3008,17 @@ private fun AIClassroomApp(
                   PermissionSettingsSection(permissionRules) { pattern, permission ->
                       permissionRules = permissionStore.update(pattern, permission)
                   }
+                  SystemCapabilitySection(
+                      rules = permissionRules,
+                      onRuleChange = { pattern, permission ->
+                          permissionRules = permissionStore.update(pattern, permission)
+                      },
+                      onRequest = { cap ->
+                          requestingCap = cap
+                          capLauncher.launch(cap.permissions.toTypedArray())
+                      },
+                      everAsked = everAskedCaps,
+                  )
               }
           },
           confirmButton = { TextButton(onClick = { showPermissionPanel = false }) { Text("关闭") } },
@@ -8794,6 +8854,115 @@ private fun PermissionSettingsSection(
                 ).forEach { (permission, label) ->
                     val selected = rule.permission == permission
                     TextButton(onClick = { onChange(rule.pattern, permission) }) {
+                        Text(
+                            label,
+                            fontSize = DesignTokens.Type.Caption,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 系统权限区块。
+ *
+ * 和工具权限并列放在「AI 工具权限」面板里：上半是「AI 能调用什么工具」，
+ * 下半是「应用本身能访问什么系统能力」。
+ *
+ * 关键设计：**不在启动时批量索取**。用户点某一项的「授权」才弹系统框，
+ * 一次只问一项 —— 一进来就要一堆权限是最让人反感的做法。
+ */
+@Composable
+private fun SystemCapabilitySection(
+    rules: List<com.aiclassroom.app.permission.PermissionRule>,
+    onRuleChange: (String, com.aiclassroom.app.permission.ToolPermission) -> Unit,
+    onRequest: (com.aiclassroom.app.permission.SystemCapability) -> Unit,
+    everAsked: Set<String>,
+) {
+    val context = LocalContext.current
+    val checker = remember { com.aiclassroom.app.permission.SystemCapabilityChecker(context) }
+    // 每次重组都重算一遍：用户可能刚从系统设置页回来。
+    var refresh by remember { mutableIntStateOf(0) }
+    Column {
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+        Spacer(Modifier.height(12.dp))
+        Text("系统权限", fontWeight = FontWeight.Bold)
+        Text(
+            "这些是手机本身的权限。点「授权」才会弹系统对话框，一次只问一项。",
+            fontSize = DesignTokens.Type.Caption,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        com.aiclassroom.app.permission.SystemCapability.entries.forEach { capability ->
+            val pattern = com.aiclassroom.app.permission.SystemCapabilityRules.patternOf(capability)
+            val permission = com.aiclassroom.app.permission.SystemCapabilityRules.decide(capability, rules)
+            val state = remember(capability, refresh, everAsked) {
+                checker.stateOf(capability, everAsked.contains(capability.name))
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(capability.label, fontSize = DesignTokens.Type.Small)
+                        Spacer(Modifier.width(6.dp))
+                        // 状态直接写在名字后面：用户一眼知道是「没授」「已授」还是「被拒」。
+                        val (badge, color) = when (state) {
+                            com.aiclassroom.app.permission.CapabilityState.GRANTED ->
+                                "已授权" to MaterialTheme.colorScheme.primary
+                            com.aiclassroom.app.permission.CapabilityState.BLOCKED ->
+                                "被拒绝" to MaterialTheme.colorScheme.error
+                            com.aiclassroom.app.permission.CapabilityState.NOT_APPLICABLE ->
+                                "不适用" to MaterialTheme.colorScheme.onSurfaceVariant
+                            else ->
+                                "未授权" to MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Text(badge, fontSize = DesignTokens.Type.Caption, color = color)
+                    }
+                    Text(
+                        capability.why,
+                        fontSize = DesignTokens.Type.Caption,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                when (state) {
+                    com.aiclassroom.app.permission.CapabilityState.NOT_APPLICABLE -> Unit
+                    com.aiclassroom.app.permission.CapabilityState.GRANTED -> Unit
+                    com.aiclassroom.app.permission.CapabilityState.BLOCKED -> {
+                        // 系统已经不让弹了，只能引导去设置页。
+                        TextButton(onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(
+                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        android.net.Uri.fromParts("package", context.packageName, null),
+                                    ),
+                                )
+                            }
+                            refresh++
+                        }) { Text("去设置", fontSize = DesignTokens.Type.Caption) }
+                    }
+                    else -> {
+                        TextButton(onClick = { onRequest(capability) }) {
+                            Text("授权", fontSize = DesignTokens.Type.Caption)
+                        }
+                    }
+                }
+                // AI 能不能用这项能力：拒绝 / 每次问 / 直接做。
+                listOf(
+                    com.aiclassroom.app.permission.ToolPermission.DENY to "禁",
+                    com.aiclassroom.app.permission.ToolPermission.ASK to "问",
+                    com.aiclassroom.app.permission.ToolPermission.ALLOW to "允",
+                ).forEach { (value, label) ->
+                    val selected = permission == value
+                    TextButton(onClick = { onRuleChange(pattern, value) }) {
                         Text(
                             label,
                             fontSize = DesignTokens.Type.Caption,

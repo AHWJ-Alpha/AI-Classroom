@@ -17,6 +17,21 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <!-- 下面这些是「AI 需要时才问」的敏感权限：声明出来，但默认不申请；
+         用户在知识库页的「AI 工具权限」里逐项开启后才会弹系统授权框。
+         不在启动时批量索取 —— 一进来就要一堆权限是最让人反感的做法。 -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+
     <!-- 本地生图（SD WebUI / 自定义）与局域网服务只提供 http，targetSdk 35 默认拦明文，
          所以全局放开；https 仍走系统信任链校验。 -->
     <application
