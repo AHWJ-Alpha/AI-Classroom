@@ -1,6 +1,14 @@
 package com.aiclassroom.app.classroom.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import com.aiclassroom.app.ui.theme.DesignTokens
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -209,14 +217,23 @@ fun ClassroomScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        when {
-                            readingUnitId != null -> "阅读"
-                            project != null -> project.title
-                            else -> "课堂"
+                    // 标题跟着层级变：课堂 → 项目名 → 阅读。
+                    // 直接换字会「跳」一下，淡入淡出让层级变化看起来是连续的。
+                    val titleText = when {
+                        readingUnitId != null -> "阅读"
+                        project != null -> project.title
+                        else -> "课堂"
+                    }
+                    AnimatedContent(
+                        targetState = titleText,
+                        transitionSpec = {
+                            fadeIn(tween(DesignTokens.Motion.FastMs)) togetherWith
+                                fadeOut(tween(DesignTokens.Motion.FastMs))
                         },
-                        fontWeight = FontWeight.Bold,
-                    )
+                        label = "classroom-title",
+                    ) { label ->
+                        Text(label, fontWeight = FontWeight.Bold)
+                    }
                 },
                 navigationIcon = {
                     TextButton(onClick = goBack) {
@@ -229,6 +246,28 @@ fun ClassroomScreen(
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
+            // 层级切换加过渡：列表 → 项目 → 阅读器 是一条向前的路径，反过来就是后退。
+            // 以前直接换 when 分支，画面硬切，看起来很生硬。
+            // 按「层级深度」决定滑动方向：进更深往左滑，回更浅往右滑。
+            val level = when {
+                viewingAll && project != null -> 3
+                readingUnitId != null && project != null -> 3
+                project != null -> 2
+                else -> 1
+            }
+            AnimatedContent(
+                targetState = level,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    val ms = DesignTokens.Motion.BaseMs
+                    val dir = if (forward) 1 else -1
+                    (slideInHorizontally(tween(ms)) { w -> dir * w / 6 } + fadeIn(tween(ms)))
+                        .togetherWith(
+                            slideOutHorizontally(tween(ms)) { w -> -dir * w / 6 } + fadeOut(tween(ms)),
+                        )
+                },
+                label = "classroom-level",
+            ) { _ ->
             when {
                   viewingAll && project != null -> AllContentView(
                       service = service,
@@ -347,6 +386,7 @@ fun ClassroomScreen(
                     onDelete = { deletingProject = it },
                 )
             }
+            }
         }
     }
 
@@ -462,10 +502,14 @@ private fun ProjectListView(
             items(projects) { p ->
                 // 长按删除：删除不可逆，做成「长按 + 二次确认」，不放按钮避免误触。
                 Card(
-                    Modifier.fillMaxWidth().combinedClickable(
-                        onClick = { onOpen(p) },
-                        onLongClick = { onDelete(p) },
-                    ),
+                    Modifier
+                        .fillMaxWidth()
+                        // 新建 / 删除时让相邻卡片平滑让位，而不是瞬间跳一格。
+                        .animateItem()
+                        .combinedClickable(
+                            onClick = { onOpen(p) },
+                            onLongClick = { onDelete(p) },
+                        ),
                 ) {
                     Column(Modifier.padding(14.dp)) {
                         Text(p.title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -716,13 +760,24 @@ private fun UnitStatusBadge(status: UnitStatus) {
         UnitStatus.FAILED -> "失败"
         else -> "待生成"
     }
-    Surface(shape = RoundedCornerShape(6.dp), color = color.copy(alpha = 0.14f)) {
-        Text(
-            text,
-            fontSize = 10.sp,
-            color = color,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-        )
+    // 状态切换加淡入淡出：生成中 → 已好 这种变化以前是文字直接跳变，
+    // 用户看不出「刚刚发生了什么」，动画给一个视觉上的确认。
+    Surface(
+        shape = RoundedCornerShape(DesignTokens.Radius.Sm),
+        color = color.copy(alpha = DesignTokens.Alpha.Hairline),
+    ) {
+        AnimatedContent(
+            targetState = text,
+            transitionSpec = { fadeIn(tween(DesignTokens.Motion.FastMs)) togetherWith fadeOut(tween(DesignTokens.Motion.FastMs)) },
+            label = "unit-status",
+        ) { label ->
+            Text(
+                label,
+                fontSize = DesignTokens.Type.Micro,
+                color = color,
+                modifier = Modifier.padding(horizontal = DesignTokens.Spacing.Sm, vertical = DesignTokens.Spacing.Xxs),
+            )
+        }
     }
 }
 
