@@ -5775,9 +5775,14 @@ private fun ModelScreen(
     // 否则要杀进程重进才刷新，用户会以为没生效。
     var mediaGranted by remember { mutableStateOf(MediaAccess.isGranted(context)) }
     var showMediaPermHelp by remember { mutableStateOf(false) }
+    // 只在「真的变了」时才写回状态。
+    // 以前是每 1.5 秒无条件赋值：值没变也会触发重组，而 ModelScreen 里所有输入框
+    // 都跟着重建 —— 用户长按选中文字时，系统选择菜单被反复打断，表现就是不停闪烁。
+    // 判断放在外面，只有授权状态真的翻转才动 Compose 状态。
     LaunchedEffect(Unit) {
         while (true) {
-            mediaGranted = MediaAccess.isGranted(context)
+            val grantedNow = MediaAccess.isGranted(context)
+            if (grantedNow != mediaGranted) mediaGranted = grantedNow
             delay(1_500)
         }
     }
