@@ -40,7 +40,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import com.aiclassroom.app.util.Haptics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -190,6 +193,9 @@ fun ClassroomScreen(
     // 一级一级退：阅读器 → 总览 → 列表 → 主对话。
     // 侧滑和「返回」按钮走同一条，避免一划就掉回主界面。
     val goBack: () -> Unit = {
+        // 层级后退比普通点按重一档：它是「离开当前页」，
+        // 和点一个按钮的语义不同，手感要能区分。
+        Haptics.tap(context, Haptics.Kind.SETTLE)
         when {
             readingUnitId != null -> readingUnitId = null
             openProjectId != null -> openProjectId = null
@@ -245,7 +251,13 @@ fun ClassroomScreen(
             )
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                // 点按震动：挂在内容根上，所有按钮自动有反馈，不必逐个接线。
+                .classroomHaptic(context)
+                .padding(padding),
+        ) {
             // 层级切换加过渡：列表 → 项目 → 阅读器 是一条向前的路径，反过来就是后退。
             // 以前直接换 when 分支，画面硬切，看起来很生硬。
             // 按「层级深度」决定滑动方向：进更深往左滑，回更浅往右滑。
@@ -424,6 +436,8 @@ fun ClassroomScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
+                    // 不可逆操作给最强反馈：让手指知道「这一步是真的删了」。
+                    Haptics.tap(context, Haptics.Kind.SETTLE)
                     service.deleteProject(target.id)
                     if (openProjectId == target.id) openProjectId = null
                     deletingProject = null
@@ -1087,4 +1101,55 @@ private fun UnitDirectiveDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+}
+
+/**
+ * 点按震动反馈。
+ *
+ * 与主界面那份（MainActivity.hapticTouch）同一套逻辑：
+ * 挂在根布局上、用 PointerEventPass.Initial 观察且**从不 consume**，
+ * 所以对下层完全透明 —— 点击、滚动、拖动都不会被它抢走，
+ * 而所有按钮自动都有反馈，不必逐个接线。
+ *
+ * 课堂页之前完全没有触感反馈：点「生成这节」、切层级、开卡片，
+ * 手上一点回应都没有，感觉像点了个静态图片。
+ */
+@Composable
+private fun Modifier.classroomHaptic(context: android.content.Context): Modifier {
+    val view = LocalView.current
+    // Haptics 优先走系统触感通道（performHapticFeedback），
+    // 而那条路需要拿到宿主 View；课堂页是独立 Composable，不挂就退化成 vibrator。
+    LaunchedEffect(view) { Haptics.attach(view) }
+    return this.pointerInput(Unit) {
+        val slop = viewConfiguration.touchSlop
+        awaitPointerEventScope {
+            while (true) {
+                val first = awaitPointerEvent(PointerEventPass.Initial)
+                val down = first.changes.firstOrNull { it.pressed } ?: continue
+                val downId = down.id
+                val startedAt = System.currentTimeMillis()
+                var lastX = down.position.x
+                var lastY = down.position.y
+                var travelled = 0f
+                var dragging = false
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == downId } ?: break
+                    if (!change.pressed) break
+                    val dx = change.position.x - lastX
+                    val dy = change.position.y - lastY
+                    if (dx != 0f || dy != 0f) {
+                        travelled += kotlin.math.sqrt(dx * dx + dy * dy)
+                        lastX = change.position.x
+                        lastY = change.position.y
+                        if (!dragging && travelled > slop) dragging = true
+                    }
+                }
+                // 滚动一律不震：滚动没有「经过某个选项」的语义，给反馈只会变成噪音。
+                if (!dragging && System.currentTimeMillis() - startedAt < 500L) {
+                    Haptics.tap(context, Haptics.Kind.TAP)
+                }
+            }
+        }
+    }
 }
