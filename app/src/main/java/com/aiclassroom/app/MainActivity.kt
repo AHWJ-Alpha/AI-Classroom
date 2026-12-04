@@ -2231,13 +2231,15 @@ private fun AIClassroomApp(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .background(palette.surface.copy(alpha = 0.82f))
+                    .background(palette.surface.copy(alpha = DesignTokens.Glass.BarAlpha))
+                    // 统一玻璃规格：模糊半径、着色透明度、兜底不透明度都走 DesignTokens.Glass，
+                    // 顶栏 / 底栏 / 菜单 / 抽屉共用同一份，浮层才是同一种材质。
                     .hazeEffect(state = TopHazeState) {
-                        blurRadius = 16.dp
-                        backgroundColor = palette.surface.copy(alpha = 0.70f)
-                        tints = listOf(HazeTint(palette.surface.copy(alpha = 0.20f)))
-                        noiseFactor = 0.10f
-                        fallbackTint = HazeTint(palette.surface.copy(alpha = 0.94f))
+                        blurRadius = DesignTokens.Glass.Blur
+                        backgroundColor = palette.surface.copy(alpha = DesignTokens.Glass.PanelAlpha)
+                        tints = listOf(HazeTint(palette.surface.copy(alpha = DesignTokens.Glass.TintAlpha)))
+                        noiseFactor = DesignTokens.Glass.Noise
+                        fallbackTint = HazeTint(palette.surface.copy(alpha = DesignTokens.Glass.FallbackAlpha))
                     }
             ) {
                 Column(Modifier.fillMaxWidth().statusBarsPadding()) {
@@ -2327,7 +2329,7 @@ private fun AIClassroomApp(
         bottomBar = { if (!immersiveMode) {
             val panelShape = RoundedCornerShape(DesignTokens.Radius.Card)
             val panelColor = palette.surface
-            val glassColor = palette.surface.copy(alpha = 0.70f)
+            val glassColor = palette.surface.copy(alpha = DesignTokens.Glass.PanelAlpha)
             val navHaptic = LocalContext.current
             var dragTabIndex by remember { mutableStateOf(-1) }
             Box(
@@ -2339,11 +2341,13 @@ private fun AIClassroomApp(
                     .shadow(DesignTokens.Shadow.Bar, panelShape)
                     .clip(panelShape)
                     .hazeEffect(state = BottomHazeState) {
-                        blurRadius = 18.dp
+                        blurRadius = DesignTokens.Glass.Blur
                         backgroundColor = panelColor
-                        tints = listOf(HazeTint(palette.surface.copy(alpha = 0.25f)))
-                        noiseFactor = 0.10f
-                        fallbackTint = HazeTint(Color.White.copy(alpha = if (dev.chrisbanes.haze.HazeDefaults.blurEnabled()) 0.28f else 0.80f))
+                        tints = listOf(HazeTint(palette.surface.copy(alpha = DesignTokens.Glass.TintAlpha)))
+                        noiseFactor = DesignTokens.Glass.Noise
+                        // 兜底也用 palette.surface：以前硬编码 Color.White，
+                        // 深色主题下模糊不可用时底栏会露出一块亮白。
+                        fallbackTint = HazeTint(palette.surface.copy(alpha = DesignTokens.Glass.FallbackAlpha))
                     }
                     .background(glassColor, panelShape)
                     .border(DesignTokens.Border.Hairline, palette.outline, panelShape)
@@ -3062,7 +3066,7 @@ private fun BlurOverlay(
     content: @Composable () -> Unit
 ) {
     val surfaceColor = MaterialTheme.colorScheme.surface
-    val glassTint = surfaceColor.copy(alpha = 0.25f)
+    val glassTint = surfaceColor.copy(alpha = DesignTokens.Glass.TintAlpha)
     val fallbackAlpha = if (dev.chrisbanes.haze.HazeDefaults.blurEnabled()) 0.28f else 0.80f
     AnimatedVisibility(
         visible = visible,
@@ -3074,11 +3078,11 @@ private fun BlurOverlay(
             Modifier
                 .fillMaxSize()
                 .hazeEffect(state = hazeState) {
-                    blurRadius = 18.dp
+                    blurRadius = DesignTokens.Glass.Blur
                     backgroundColor = surfaceColor
-                    tints = listOf(HazeTint(glassTint))
-                    noiseFactor = 0.10f
-                    fallbackTint = HazeTint(Color.White.copy(alpha = fallbackAlpha))
+                    tints = listOf(HazeTint(surfaceColor.copy(alpha = DesignTokens.Glass.TintAlpha)))
+                    noiseFactor = DesignTokens.Glass.Noise
+                    fallbackTint = HazeTint(surfaceColor.copy(alpha = DesignTokens.Glass.FallbackAlpha))
                 }
         ) {
             content()
@@ -3109,7 +3113,7 @@ private fun ClassroomMenu(
         val room = classes[i]
         query.isBlank() || room.name.contains(query, ignoreCase = true) || room.topic.contains(query, ignoreCase = true) || room.summary.contains(query, ignoreCase = true)
     }
-    val glassColor = palette.surface.copy(alpha = 0.70f)
+    val glassColor = palette.surface.copy(alpha = DesignTokens.Glass.PanelAlpha)
     // 沉浸：状态栏/导航栏的避让从面板本体挪到内层列表，面板才顶得到屏幕两端
     Row(Modifier.fillMaxSize()) {
         Surface(
@@ -3184,7 +3188,7 @@ private fun ClassroomMenu(
                     val room = classes[i]
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        color = if (i == classIndex) DesignTokens.Accent.copy(alpha = 0.10f).compositeOn(MaterialTheme.colorScheme.surface) else Color.Transparent,
+                        color = if (i == classIndex) DesignTokens.Accent.copy(alpha = DesignTokens.Alpha.Hairline).compositeOn(MaterialTheme.colorScheme.surface) else Color.Transparent,
                         shape = AppShapes.card
                     ) {
                         Column(Modifier.padding(horizontal = DesignTokens.Spacing.Lg, vertical = DesignTokens.Spacing.Md)) {
@@ -3719,12 +3723,13 @@ private fun ChatMenuOverlay(
                     .widthIn(min = 180.dp, max = 300.dp)
                     .clip(AppShapes.panel)
                     .hazeEffect(state = hazeState) {
-                        blurRadius = 18.dp
+                        blurRadius = DesignTokens.Glass.Blur
                         backgroundColor = surfaceColor
-                        tints = listOf(HazeTint(surfaceColor.copy(alpha = 0.25f)))
-                        fallbackTint = HazeTint(surfaceColor.copy(alpha = if (blurEnabled) 0.28f else 0.80f))
+                        tints = listOf(HazeTint(surfaceColor.copy(alpha = DesignTokens.Glass.TintAlpha)))
+                        noiseFactor = DesignTokens.Glass.Noise
+                        fallbackTint = HazeTint(surfaceColor.copy(alpha = DesignTokens.Glass.FallbackAlpha))
                     }
-                    .background(surfaceColor.copy(alpha = 0.70f))
+                    .background(surfaceColor.copy(alpha = DesignTokens.Glass.PanelAlpha))
                     .clickable(
                         interactionSource = androidx.compose.foundation.interaction.MutableInteractionSource(),
                         indication = null
@@ -3937,7 +3942,7 @@ private fun ChatInputBar(
                 colors = IconButtonDefaults.iconButtonColors(
                     containerColor = Color.Transparent,
                     contentColor = palette.secondary,
-                    disabledContentColor = palette.button.copy(alpha = 0.35f)
+                    disabledContentColor = palette.button.copy(alpha = DesignTokens.Alpha.Disabled)
                 )
             ) {
                 Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(24.dp))
@@ -3993,8 +3998,8 @@ private fun ChatInputBar(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.button,
                         contentColor = palette.onButton,
-                        disabledContainerColor = palette.button.copy(alpha = 0.32f),
-                        disabledContentColor = palette.onButton.copy(alpha = 0.85f)
+                        disabledContainerColor = palette.button.copy(alpha = DesignTokens.Alpha.Disabled),
+                        disabledContentColor = palette.onButton.copy(alpha = DesignTokens.Alpha.Solid)
                     )
                 ) {
                     if (isLoading) {
@@ -4145,9 +4150,11 @@ private fun MessageFiles(files: List<String>, palette: AppPalette) {
             var notice by remember(entry) { mutableStateOf("") }
             Row(
                 Modifier.fillMaxWidth()
-                    .background(palette.card, RoundedCornerShape(DesignTokens.Radius.Card))
-                    .border(DesignTokens.Border.Hairline, palette.outline, RoundedCornerShape(DesignTokens.Radius.Card))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    // 与 InfoCard / 消息卡片同一套：Radius.Card 圆角 + 1dp hairline 描边，
+                    // 内边距走 Spacing 网格，不再写裸 dp。
+                    .background(palette.card, AppShapes.card)
+                    .border(DesignTokens.Border.Hairline, palette.outline, AppShapes.card)
+                    .padding(horizontal = DesignTokens.Spacing.Lg, vertical = DesignTokens.Spacing.Md),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Default.Folder, contentDescription = null, tint = palette.muted, modifier = Modifier.size(18.dp))
@@ -4285,7 +4292,7 @@ private fun ImageFullScreenDialog(path: String, palette: AppPalette, onClose: ()
     var exportNotice by remember(path) { mutableStateOf("") }
     Dialog(onDismissRequest = onClose) {
         Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.94f))
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = DesignTokens.Alpha.Solid))
                 .pointerInput(path) {
                     detectTransformGestures { _, panChange, zoom, _ ->
                         scale = (scale * zoom).coerceIn(0.6f, 4f)
@@ -4599,7 +4606,7 @@ private fun ExamOverlay(
                                     Box(
                                         Modifier
                                             .size(DesignTokens.Spacing.Xs)
-                                            .background(palette.muted.copy(alpha = 0.55f), RoundedCornerShape(DesignTokens.Radius.Pill))
+                                            .background(palette.muted.copy(alpha = DesignTokens.Alpha.Half), RoundedCornerShape(DesignTokens.Radius.Pill))
                                     )
                                 }
                             }
@@ -4635,8 +4642,8 @@ private fun ExamOverlay(
                         .padding(start = DesignTokens.Spacing.Lg, end = DesignTokens.Spacing.Lg, bottom = toggleBottom + LocalBottomBarLift.current)
                         .size(DesignTokens.Size.IconButton),
                     shape = RoundedCornerShape(DesignTokens.Radius.Pill),
-                    color = palette.surface.copy(alpha = 0.72f),
-                    border = BorderStroke(DesignTokens.Border.Hairline, palette.outline.copy(alpha = 0.7f))
+                    color = palette.surface.copy(alpha = DesignTokens.Alpha.Panel),
+                    border = BorderStroke(DesignTokens.Border.Hairline, palette.outline.copy(alpha = DesignTokens.Alpha.Panel))
                 ) {
                     Box(
                         Modifier.fillMaxSize().clickable { onImmersiveChange(!immersive) },
@@ -5290,7 +5297,7 @@ private fun ExamRecordRow(record: ExamRecord, open: Boolean, onToggle: () -> Uni
             .clickable(onClick = onToggle)
             .padding(vertical = DesignTokens.Spacing.Xs)
     ) {
-        HorizontalDivider(thickness = DesignTokens.Border.Hairline, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+        HorizontalDivider(thickness = DesignTokens.Border.Hairline, color = MaterialTheme.colorScheme.outline.copy(alpha = DesignTokens.Alpha.Subtle))
         Spacer(Modifier.height(DesignTokens.Spacing.Xs))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -5554,7 +5561,7 @@ private fun MemoryMindMap(chapters: List<ConversationChapter>, onJump: (Int) -> 
                     drawLine(button.copy(alpha = (0.18f + weight * 0.24f).coerceIn(0.18f, 0.46f)), a, b, strokeWidth = 1.2.dp.toPx(), cap = StrokeCap.Round)
                 }
                 positions.values.forEach { point ->
-                    drawCircle(button.copy(alpha = 0.14f), radius = 34f * scale.coerceIn(0.7f, 1.6f), center = point)
+                    drawCircle(button.copy(alpha = DesignTokens.Alpha.Hairline), radius = 34f * scale.coerceIn(0.7f, 1.6f), center = point)
                     drawCircle(button, radius = 12f * scale.coerceIn(0.7f, 1.6f), center = point)
                 }
             }
@@ -6581,7 +6588,7 @@ private fun CustomToolSection(
     // null = 表单关闭；-1 = 新增；>=0 = 编辑第几条。用 specs 做 key：保存后列表变了，表单自动收起。
     var editorIndex by remember(specs) { mutableStateOf<Int?>(null) }
     Spacer(Modifier.height(DesignTokens.Spacing.Md))
-    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = DesignTokens.Alpha.Subtle))
     Spacer(Modifier.height(DesignTokens.Spacing.Md))
     Text("自定义工具 · " + specs.size + " 个", fontWeight = FontWeight.Bold)
     Text(
@@ -6594,7 +6601,7 @@ private fun CustomToolSection(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(DesignTokens.Radius.Control),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = DesignTokens.Alpha.Half))
         ) {
             Column(Modifier.padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)) {
                 // 默认只有一行：名称 + 开关 + ▸。用途描述、执行地址、编辑/删除都收进折叠里。
@@ -6666,8 +6673,8 @@ private fun CustomToolSection(
         onClick = { editorIndex = -1 },
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(DesignTokens.Radius.Control),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+        color = MaterialTheme.colorScheme.primary.copy(alpha = DesignTokens.Alpha.Hairline),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = DesignTokens.Alpha.Half))
     ) {
         Row(
             Modifier.padding(horizontal = 12.dp, vertical = 13.dp),
@@ -6939,7 +6946,7 @@ private fun CustomToolEditorDialog(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(DesignTokens.Radius.Control),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = DesignTokens.Alpha.Half)
                     ) {
                         Column(Modifier.padding(8.dp)) {
                             Text("测试结果", fontWeight = FontWeight.Bold, fontSize = DesignTokens.Type.Small)
@@ -7628,7 +7635,7 @@ private fun ButtonColorPreview(buttonValue: Long) {
             Text("背景和文字保持原生明暗风格，只有按钮与可点击强调使用此颜色。", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = DesignTokens.Type.Small)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Surface(color = button, shape = AppShapes.button) { Text("主操作", color = onButton, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), fontWeight = FontWeight.Bold) }
-                Surface(color = button.copy(alpha = 0.12f).compositeOn(MaterialTheme.colorScheme.surface), shape = AppShapes.button) { Text("次级", color = button, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), fontWeight = FontWeight.Bold) }
+                Surface(color = button.copy(alpha = DesignTokens.Alpha.Hairline).compositeOn(MaterialTheme.colorScheme.surface), shape = AppShapes.button) { Text("次级", color = button, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), fontWeight = FontWeight.Bold) }
             }
         }
     }
@@ -8901,7 +8908,7 @@ private fun SystemCapabilitySection(
     var refresh by remember { mutableIntStateOf(0) }
     Column {
         Spacer(Modifier.height(12.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = DesignTokens.Alpha.Subtle))
         Spacer(Modifier.height(12.dp))
         Text("系统权限", fontWeight = FontWeight.Bold)
         Text(
