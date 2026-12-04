@@ -170,6 +170,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -1392,9 +1393,14 @@ private fun AIClassroomApp(
     // 而不是等用户去「设置 → 插件 → 音乐」里展开两层才看见那一行小字。
     // 普通用户装完 App 不可能像开发者那样用 adb 授权，必须当场给出路。
     var showMediaPermDialog by remember { mutableStateOf(false) }
+    // 每次进入应用只提示一次。
+    // 以前只要事件进来就置 true：而音乐插件会周期性刷新 UI，
+    // 每次刷新都带一个事件，弹窗跟着反复出现又消失 —— 用户看到的是「闪一下」。
+    var mediaPermPrompted by rememberSaveable { mutableStateOf(false) }
     val onPluginUiEvent: (PluginUiEvent) -> Unit = remember(pluginManager) {
         { event ->
-            if (event.pluginId == "music" && !MediaAccess.isGranted(context)) {
+            if (event.pluginId == "music" && !mediaPermPrompted && !MediaAccess.isGranted(context)) {
+                mediaPermPrompted = true
                 showMediaPermDialog = true
             }
             scope.launch(Dispatchers.IO) {
