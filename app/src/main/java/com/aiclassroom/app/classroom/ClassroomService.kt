@@ -358,6 +358,10 @@ class ClassroomService(
         // 单元多时先要骨架，细节随后分批追问：一次写完所有单元的目标必然被输出上限截断，
         // 正确做法是分几次写、由程序合并，而不是让模型少写细节。
         val skeletonFirst = desiredUnits > PlannerPrompt.BATCH
+        // 规划之前先确保讨论要点就绪：记忆卡片是后台异步生成的，带延迟，
+        // 规划跑得比它快时卡片还没生成，规划器就只看得到那一句话。
+        // 这里补一次同步摘要（不写回记忆卡片，只保证这一次规划看得见）。
+        val discussion = discussionOf(projectId, gateway, policy, apiKey)
         val call = gateway.complete(
             ModelRequests.fromPolicy(
                 policy = policy,
@@ -371,7 +375,7 @@ class ClassroomService(
                             snapshot = store.latestSnapshot(projectId),
                             // 用户通常先在对话里把设定聊清楚，再来课堂说一句「按我们聊的写」。
                             // 规划看不到讨论记录就只能重新发明一套，与讨论结果脱节。
-                            discussion = discussionOf(projectId),
+                            discussion = discussion,
                         ),
                     ),
                 ),
@@ -642,22 +646,38 @@ class ClassroomService(
      * 与 priorTurnsOf 的区别：这里要的是「定下来的东西」而不是「最近发生的事」，
      * 所以卡片优先级更高、取的数量也更多。
      */
-    private fun discussionOf(projectId: ProjectId): List<String> {
+    private suspend fun discussionOf(
+        projectId: ProjectId,
+        gateway: com.aiclassroom.classroom.gateway.ModelGateway,
+        policy: ModelPolicy,
+        apiKey: String,
+    ): List<String> {
         val room = sourceRoom(projectId) ?: return emptyList()
-        val cards = room.memoryCards
-            .filter { it.summary.isNotBlank() }
-            .sortedByDescending { it.priority }
-            .take(20)
-            .map { (it.title + "：" + it.summary).trim().take(300) }
-        if (cards.isNotEmpty()) return cards
-        // 没有卡片：退回最近若干轮原文，但要标明是「讨论过程」而不是结论。
-        return room.messages
-            .filter { it.text.isNotBlank() }
-            .takeLast(12)
-            .map { m ->
-                val who = if (m.role == "user") "用户" else "AI"
-                who + "曾提到：" + m.text.trim().replace(Regex("[\\\"「」『』“”]"), "").take(200)
-            }
+        // 记忆卡片够多就直接用：那是后台已经总结好的事实，比现场摘要更准也更省一次调用。
+        val cards = room.memoryCards.filter { it.summary.isNotBlank() }
+        if (cards.size >= 6) {
+            return cards.sortedByDescending { it.priority }.take(24)
+                .map { (it.title + "：" + it.summary).trim().take(300) }
+        }
+        // 卡片不够：现场做一次要点摘要。
+        // 用户的真实流程是「先在对话里聊清楚，再来课堂说一句按我们聊的写」，
+        // 而记忆是后台异步生成的 —— 规划跑得快时卡片还没出来，
+        // 不补这一步，规划器就只看得到那一句话。
+        return com.aiclassroom.app.classroom.DiscussionDigest.build(
+            room = room,
+            alreadyDigested = room.memoryProcessedCount,
+        ) { system, user ->
+            runCatching {
+                val call = gateway.complete(
+                    ModelRequests.fromPolicy(
+                        policy = policy,
+                        messages = listOf(ModelMessage(ModelMessage.Role.USER, user)),
+                        expectJson = false,
+                    ),
+                )
+                if (call.error != null || !call.transportCompleted) null else call.content
+            }.getOrNull()
+        }
     }
 
     /** 来源对话本身：人格、规则、世界书、角色卡都要从它取。 */
