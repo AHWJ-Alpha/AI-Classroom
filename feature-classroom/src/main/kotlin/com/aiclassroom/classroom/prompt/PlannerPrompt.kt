@@ -117,6 +117,7 @@ object PlannerPrompt {
         appendLine("每个单元：title 不超过 14 个字，goal 不超过 40 个字，completionCriteria 最多 2 条、每条不超过 20 字。")
         appendLine("chapters 最多 6 条，每条不超过 12 个字。")
         appendLine("topic 不超过 20 字，style 不超过 20 字，expectedLength 不超过 20 字。")
+        appendLine("ending 不超过 40 字，写清故事最后停在哪儿（谁、在哪、什么状态）。")
         appendLine("hardConstraints 与 authorRules 各自最多 5 条、每条不超过 30 字。")
         appendLine("publicWorld 不超过 200 字。")
         appendLine("如果内容写不完，就减少细节而不是截断 JSON。")
@@ -127,6 +128,9 @@ object PlannerPrompt {
         appendLine("  \"spec\": {\"topic\":\"...\",\"goals\":[\"...\"],\"audience\":\"...\",\"language\":\"zh\",\"style\":\"...\",\"expectedLength\":\"...\",\"unitCount\":" + desiredUnits + ",\"hardConstraints\":[],\"authorRules\":[],\"publicWorld\":\"...\"},")
         appendLine("  \"globalGoal\": \"...\",")
         appendLine("  \"mainLine\": \"...\",")
+        // ending 一直没写进 schema：解析器读它、界面也展示它，
+        // 但模型从没被要求输出，于是永远是空串 —— 讨论里说好的结局就只留在 mainLine 里。
+        appendLine("  \"ending\": \"...\",")
         appendLine("  \"chapters\": [\"...\"],")
         appendLine("  \"units\": [{\"index\":1,\"title\":\"...\",\"goal\":\"...\",\"dependsOn\":[],\"completionCriteria\":[\"...\"]}]")
         appendLine("}")
