@@ -23,6 +23,13 @@ object PlannerPrompt {
         desiredUnits: Int,
         /** 来源设定：规划阶段也必须看见，否则总纲会跟人格/资料脱节。 */
         snapshot: ContextSnapshot? = null,
+        /**
+         * 与用户的讨论记录（已经整理过的要点，不是原始聊天）。
+         *
+         * 用户通常先在对话里把世界观、人物、走向聊清楚，再来课堂说一句「按我们聊的写」。
+         * 规划阶段看不到这些，就只能从那一句话重新发明一套设定，与讨论结果脱节。
+         */
+        discussion: List<String> = emptyList(),
     ): String = buildString {
         appendLine("[TASK_ROLE]")
         appendLine("你是长篇内容的规划者。只规划结构与要点，不写正文。")
@@ -42,6 +49,18 @@ object PlannerPrompt {
         appendLine(rawRequest)
         appendLine("[/DATA:USER_REQUEST]")
         appendLine()
+        if (discussion.isNotEmpty()) {
+            // 这些是用户已经定下来的东西。规划必须照它来，不能再发明一套。
+            appendLine("[DATA:DISCUSSION]")
+            appendLine("用户在此前的讨论里已经确认了下面这些内容。规划必须严格照它来：")
+            appendLine("- 不要改变其中已经确定的人物、世界观、关键情节与结局走向；")
+            appendLine("- 如果与 [DATA:USER_REQUEST] 冲突，以这里为准（它是更完整的讨论结果）；")
+            appendLine("- 只补全讨论没覆盖到的部分。")
+            appendLine()
+            discussion.forEach { line -> appendLine("- " + line) }
+            appendLine("[/DATA:DISCUSSION]")
+            appendLine()
+        }
         if (snapshot != null) {
             if (snapshot.mentorPrompt.isNotBlank()) {
                 appendLine("[MENTOR_IDENTITY]")

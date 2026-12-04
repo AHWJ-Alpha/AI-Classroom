@@ -369,6 +369,9 @@ class ClassroomService(
                             type = project.type,
                             desiredUnits = desiredUnits,
                             snapshot = store.latestSnapshot(projectId),
+                            // 用户通常先在对话里把设定聊清楚，再来课堂说一句「按我们聊的写」。
+                            // 规划看不到讨论记录就只能重新发明一套，与讨论结果脱节。
+                            discussion = discussionOf(projectId),
                         ),
                     ),
                 ),
@@ -630,6 +633,31 @@ class ClassroomService(
             .filter { it.text.isNotBlank() }
             .takeLast(4)
             .map { it.role to it.text.trim().take(150) }
+    }
+
+    /**
+     * 与用户的讨论记录，整理成要点交给规划器。
+     *
+     * 优先用记忆卡片（已经被总结过的事实与设定），没有再退回最近的对话原文。
+     * 与 priorTurnsOf 的区别：这里要的是「定下来的东西」而不是「最近发生的事」，
+     * 所以卡片优先级更高、取的数量也更多。
+     */
+    private fun discussionOf(projectId: ProjectId): List<String> {
+        val room = sourceRoom(projectId) ?: return emptyList()
+        val cards = room.memoryCards
+            .filter { it.summary.isNotBlank() }
+            .sortedByDescending { it.priority }
+            .take(20)
+            .map { (it.title + "：" + it.summary).trim().take(300) }
+        if (cards.isNotEmpty()) return cards
+        // 没有卡片：退回最近若干轮原文，但要标明是「讨论过程」而不是结论。
+        return room.messages
+            .filter { it.text.isNotBlank() }
+            .takeLast(12)
+            .map { m ->
+                val who = if (m.role == "user") "用户" else "AI"
+                who + "曾提到：" + m.text.trim().replace(Regex("[\\\"「」『』“”]"), "").take(200)
+            }
     }
 
     /** 来源对话本身：人格、规则、世界书、角色卡都要从它取。 */
