@@ -66,6 +66,8 @@ class SceneContinuation(
         val minAccept = TextCount.acceptMin(req.plan.unitTarget,
             if (req.spec.rawRequest.contains("至少") || req.spec.expectedLength.contains("至少")) req.plan.unitTarget else null)
         var correction = existing?.lastError.orEmpty()
+        /** 超上限后是否已经强制收束过一次；再失败就换候选，避免死循环。 */
+        var forceClosing = false
         while (true) {
             currentCoroutineContext().ensureActive()
             val draft = requireNotNull(drafts.current(req.projectId, req.unit.id))
@@ -90,15 +92,36 @@ class SceneContinuation(
             }
             val segmentLimit = maxOf(plannedSegments, dynamicSegments)
             if (draft.segments.size >= segmentLimit || draft.callCount >= 64 || draft.failStreak >= 3) {
-                return Result.NeedsAttention("达到分段/调用/纠正上限：${draft.totalChars} / ${req.plan.unitTarget}（已写 ${draft.segments.size} 段，上限 $segmentLimit）",
-                    draft.segments.size, draft.totalChars)
+                // 这几条出口都表示「这个候选已经没救了」。以前它们只返回 NeedsAttention，
+                // 而 NeedsAttention 不重置草稿、resume 又复用同一 candidateId，
+                // 于是下次点「继续」原样命中、一次模型调用都不发 —— 该节对该项目永久不可写。
+                // 现在把它们标成 INVALIDATED，下一次进来会换新候选重写。
+                drafts.invalidate(guard, "分段/调用/纠正上限：${draft.totalChars}/${req.plan.unitTarget}")
+                return Result.NeedsAttention(
+                    "达到分段/调用/纠正上限：${draft.totalChars} / ${req.plan.unitTarget}" +
+                        "（已写 ${draft.segments.size} 段，上限 $segmentLimit）；已放弃这一版草稿，下次会重新开始",
+                    draft.segments.size, draft.totalChars,
+                )
             }
-            if (draft.totalChars > TextCount.acceptMax(req.plan.unitTarget))
-                return Result.NeedsAttention("篇幅超出目标且尚未自然收束，草稿已保留", draft.segments.size, draft.totalChars)
+            if (draft.totalChars > TextCount.acceptMax(req.plan.unitTarget)) {
+                // 超上限不是「任务失败」，而是「模型写多了、还没声明收尾」。
+                // 以前这里直接 NeedsAttention：字数只增不减、finished 又只由模型决定，
+                // 条件从此永久成立 —— 死锁。
+                // 现在强制发一次「把当前阶段收尾并声明 finished=true」的短调用；
+                // 只有连这次也失败，才认输并换候选。
+                if (forceClosing) {
+                    drafts.invalidate(guard, "超上限后收束失败")
+                    return Result.NeedsAttention(
+                        "篇幅超出目标且强制收束失败（${draft.totalChars} 字 / 目标 ${req.plan.unitTarget}）；已放弃这一版草稿，下次会重新开始",
+                        draft.segments.size, draft.totalChars,
+                    )
+                }
+                forceClosing = true
+            }
             val remaining = (req.plan.unitTarget - draft.totalChars).coerceAtLeast(1)
             val tokenTextLimit = req.policy.maxOutputTokens?.let { ((it - 512) / 3).coerceAtLeast(1) } ?: 1800
             // 已达到下限但模型漏了 finished 时，只补一次有意义的收束，不反复要求“再写 1 字”。
-            val closing = draft.totalChars >= minAccept
+            val closing = draft.totalChars >= minAccept || forceClosing
             // 不再按 failStreak 缩小预算：失败一次就砍半，目标越小越容易没写够，
             // 反而形成越写越慢的恶性循环。失败多半是 JSON 不完整，与篇幅无关。
             val perCall = minOf(req.plan.perCallTarget, if (closing) 120 else remaining, tokenTextLimit).coerceAtLeast(1)
@@ -108,7 +131,7 @@ class SceneContinuation(
                 perCallTarget = perCall, isFirst = draft.segments.isEmpty(), isLast = draft.totalChars + perCall >= minAccept,
                 summary = draft.summary, events = draft.segments.flatMap { it.events }.takeLast(40),
                 usedScenes = draft.usedScenes, tailText = draft.segments.lastOrNull()?.text.orEmpty().takeLast(1200),
-                mustFinish = closing || draft.totalChars + perCall >= minAccept,
+                mustFinish = closing || draft.totalChars + perCall * 3 / 2 >= minAccept,
                 frozenContext = req.frozenContext.ifBlank { req.outlineSummary }, correction = correction,
             ))
             val reserved = drafts.reserveCall(guard, req.inputVersionNow)

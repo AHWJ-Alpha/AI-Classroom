@@ -69,4 +69,19 @@ object PlannerBatch {
             UnitDetail(index = index, goal = goal, criteria = criteria)
         }
     }
+
+    /**
+     * 某一批补写失败时用的兜底细节。
+     *
+     * 分批补细节是「尽力而为」：某一次调用失败、返回空、或格式不对，
+     * 都不该让整次规划作废 —— 用户会看到「规划失败」，然后重试、再失败。
+     * 这里按标题生成一条最小可用的目标与结束条件，让项目能进入正文生成，
+     * 用户再在「调整方向」里改。
+     */
+    fun fallback(titles: List<String>, from: Int, to: Int): List<UnitDetail> =
+        (from..to).mapNotNull { index ->
+            val title = titles.getOrNull(index - 1)?.trim().orEmpty()
+            if (title.isBlank()) null
+            else UnitDetail(index = index, goal = title, criteria = listOf("这一段写完"))
+        }
 }

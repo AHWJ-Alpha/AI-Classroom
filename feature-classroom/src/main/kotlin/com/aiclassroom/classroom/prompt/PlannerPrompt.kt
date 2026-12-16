@@ -120,7 +120,15 @@ object PlannerPrompt {
         appendLine("ending 不超过 40 字，写清故事最后停在哪儿（谁、在哪、什么状态）。")
         appendLine("hardConstraints 与 authorRules 各自最多 5 条、每条不超过 30 字。")
         appendLine("publicWorld 不超过 200 字。")
-        appendLine("如果内容写不完，就减少细节而不是截断 JSON。")
+        // 这里以前写的是「写不完就减少细节」—— 而 [VALIDATION_RULES] 又要求
+        // 每个单元必须有 goal 与 completionCriteria。两条直接冲突：
+        // 模型在 token 紧张时最自然的「减少细节」就是砍掉 completionCriteria，
+        // 结果整份规划被校验判死，而分批补细节恰恰排在它后面。
+        // 现在明确分层：哪些字段绝不能省，哪些可以留空等程序补。
+        appendLine("如果内容写不完，按下面的优先级取舍，**绝不要截断 JSON**：")
+        appendLine("1) index / title / dependsOn 三个字段必须每个单元都写全 —— 这是骨架，程序无法代填；")
+        appendLine("2) goal 与 completionCriteria 可以先留空或写得很短，程序会在之后分批补齐；")
+        appendLine("3) 先保证 JSON 完整闭合，再考虑补充细节。")
         appendLine()
         appendLine("[OUTPUT_SCHEMA]")
         appendLine("只输出一个 JSON 对象，形如：")
@@ -137,8 +145,9 @@ object PlannerPrompt {
         appendLine()
         appendLine("[VALIDATION_RULES]")
         appendLine("- units 的数量必须等于 " + desiredUnits + "。")
-        appendLine("- 每个单元都必须有非空 goal 和至少一条 completionCriteria，否则无法判断是否完成。")
+        appendLine("- 每个单元都必须有 index、title 与 dependsOn；缺任何一个都会被判为规划失败。")
+        appendLine("- goal 与 completionCriteria 尽力写；写不全可以留空，程序会补。")
         appendLine("- dependsOn 用单元序号表示，且不能成环、不能引用不存在的序号。")
-        appendLine("- 不要输出 JSON 以外的解释文字。")
+        appendLine("- 不要输出 JSON 以外的解释文字；也不要在 JSON 前面写「以下是总纲」这类说明。")
     }
 }

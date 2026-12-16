@@ -2,13 +2,24 @@
 
 一间可以持续学习、也可以一起写故事的 AI 课堂。主课堂保留长期脉络，分支课堂容纳临时探索；知识库、角色卡与世界书帮助讲师在长对话里保持设定一致。
 
-[下载 APK](https://github.com/AHWJ-Alpha/AI-Classroom/releases) · [查看 4.1.1 更新](releases/AI-Classroom-4.1.1.md) · [反馈问题](https://github.com/AHWJ-Alpha/AI-Classroom/issues)
+[下载 APK](https://github.com/AHWJ-Alpha/AI-Classroom/releases) · [查看 4.3.0 更新](releases/AI-Classroom-4.3.0.md) · [反馈问题](https://github.com/AHWJ-Alpha/AI-Classroom/issues)
 
-> 当前源码版本：`4.1.1`。已发布版本及安装包以 [GitHub Releases](https://github.com/AHWJ-Alpha/AI-Classroom/releases) 页面为准。Android 最低要求：8.0（API 26）。
+> 当前源码版本：`4.3.0`。已发布版本及安装包以 [GitHub Releases](https://github.com/AHWJ-Alpha/AI-Classroom/releases) 页面为准。Android 最低要求：8.0（API 26）。
 
 本文是当前版本的使用说明。历史更新日志仅描述对应版本的改动；当前功能、支持格式和使用方式以本文为准。
 
-## 4.1.1 有什么新的
+## 4.3.0 有什么新的
+
+| 领域 | 变化 |
+| --- | --- |
+| 卡死 | 一节写到超过目标上限、模型又没声明收尾时，不再永久卡住：先强制收束一次，收不掉才换新候选重写 |
+| 规划 | 骨架阶段只查结构，目标与完成条件由程序分批补齐；某一批失败不再让整次规划作废 |
+| 报错 | 规划问题合并同类项（「8 个单元缺少结束条件（第 1、2…8 段）」）并给出下一步建议 |
+| 额度 | 「生成这一节」失败后不再反复重选同一节（以前会重试到单次任务上限 200） |
+| 进度 | 「已写好待提交」的那一节不再被打回「待生成」，界面如实显示已写多少字 |
+| 容错 | 单元列表写在 spec 里、JSON 前有 `[JSON]` 字样、依赖序号越界，都能正确处理或明确报错 |
+
+## 4.1.2 有什么新的
 
 | 领域 | 变化 |
 | --- | --- |
@@ -105,6 +116,7 @@ PNG 角色卡需要包含可识别的文本元数据；普通图片文件不等�
 
 以下链接保留各版本发布时的改动记录，不作为当前使用指南。
 
+- [4.3.0](releases/AI-Classroom-4.3.0.md)：长篇不再卡死、规划不再整体作废、单节生成不再烧额度。
 - [4.1.1](releases/AI-Classroom-4.1.1.md)：课堂与对话联动、持久后台生成、作品版本与结果回写。
 - [3.3.0](release-notes-3.3.0.md)：对话模型切换、可控推理强度与沉浸式对话布局。
 - [3.2.0](release-notes-3.2.0.md)：扩展 Markdown / JSON / PNG 角色卡、批量导入与轻量触觉反馈。

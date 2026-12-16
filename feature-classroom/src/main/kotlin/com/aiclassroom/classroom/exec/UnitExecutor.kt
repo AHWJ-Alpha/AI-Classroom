@@ -635,11 +635,21 @@ class UnitExecutor(
          * 以前只挑 PLANNED，导致依赖链上只要出现一个 STALE，
          * 它和它下游的所有节都永远选不中 —— 表现为「写一节就停，
          * 还报还有 N 个单元无法开始」。
+         *
+         * **DRAFT_READY 也算可执行**：它表示「草稿已经写好、等着提交」。
+         * 以前不挑它，只能靠调用方在开跑时把它打回 PLANNED 来救，
+         * 而那一打回会让界面显示「待生成」、用户以为进度没了（真机实测）。
+         * 现在直接挑它：`executeScene` 会复用同一候选，
+         * 够字数就直接组装提交，不够就接着往后写，进度与显示都如实保留。
          */
         fun nextReadyUnit(units: List<ClassroomUnit>): ClassroomUnit? {
             val readyIds = units.filter { it.status == UnitStatus.READY }.map { it.id }.toSet()
             return units
-                .filter { it.status == UnitStatus.PLANNED || it.status == UnitStatus.STALE }
+                .filter {
+                    it.status == UnitStatus.PLANNED ||
+                        it.status == UnitStatus.STALE ||
+                        it.status == UnitStatus.DRAFT_READY
+                }
                 .filter { u -> u.dependsOn.all { it in readyIds } }
                 .minByOrNull { it.index }
         }

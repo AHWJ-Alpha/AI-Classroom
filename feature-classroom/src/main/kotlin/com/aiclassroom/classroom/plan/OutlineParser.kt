@@ -21,6 +21,7 @@ object OutlineParser {
         rawText: String,
         now: EpochMillis,
         spec: ProjectSpec? = null,
+        stage: OutlineValidator.Stage = OutlineValidator.Stage.FINAL,
     ): Parsed {
         val jsonText = StructuredPayload.extract(rawText)
             ?: return Parsed(null, listOf(PlanProblem("no-json", "模型输出里没有完整的 JSON 总纲", blocking = true)))
@@ -29,7 +30,9 @@ object OutlineParser {
             ?: return Parsed(null, listOf(PlanProblem("bad-json", "总纲 JSON 无法解析", blocking = true)))
 
         val o = root.asObject()
-        val rawUnits = o["units"].asArray()
+        // 模型有时把 units 写在 spec 里面（尤其是被要求「先给骨架」时）。
+        // 只读根节点会让这种情况直接报「总纲里没有 units」—— 能读的就读。
+        val rawUnits = o["units"].asArray().ifEmpty { o["spec"].asObject()["units"].asArray() }
         if (rawUnits.isEmpty()) {
             return Parsed(null, listOf(PlanProblem("no-units", "总纲里没有 units", blocking = true)))
         }
@@ -43,10 +46,27 @@ object OutlineParser {
         }
         val byIndex = unitsRaw.associate { it.first to it.second }
 
+        val mappingProblems = mutableListOf<PlanProblem>()
         val units = unitsRaw.map { (index, id, m) ->
             val deps = m["dependsOn"].asArray().mapNotNull { dep ->
                 val asIndex = dep.asInt()
-                if (asIndex != null) byIndex[asIndex] else dep.asString()?.let { UnitId(it) }
+                if (asIndex != null) {
+                    val mapped = byIndex[asIndex]
+                    // 序号越界不能静默丢弃：丢了就等于「这一节没有依赖」，
+                    // 生成顺序会变，而用户完全看不到任何提示。
+                    if (mapped == null) {
+                        mappingProblems += PlanProblem(
+                            code = "unknown-dependency",
+                            message = "依赖了不存在的单元序号：" + asIndex,
+                            blocking = true,
+                            unitId = id,
+                            unitIndex = index,
+                        )
+                    }
+                    mapped
+                } else {
+                    dep.asString()?.let { UnitId(it) }
+                }
             }
             PlannedUnit(
                 unitId = id,
@@ -71,6 +91,6 @@ object OutlineParser {
             createdAt = now,
         )
 
-        return Parsed(outline, OutlineValidator.validate(outline, spec).problems)
+        return Parsed(outline, mappingProblems + OutlineValidator.validate(outline, spec, stage).problems)
     }
 }

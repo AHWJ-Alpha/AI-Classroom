@@ -10,10 +10,28 @@ import com.aiclassroom.classroom.domain.UnitId
  *
  * 这些检查必须由程序做，不能指望审查模型：依赖环一旦进了正文生成，
  * 会在第 N 章要求「等第 N+2 章的事件先发生」，到那时再发现就整部作废。
+ *
+ * 分两档（[Stage]）：
+ * - [Stage.SKELETON]：只查「结构」—— 空总纲、id/序号重复、依赖越界、自依赖、成环。
+ *   骨架阶段模型本来就只被要求写标题，此时查 goal/criteria 必然全灭，
+ *   而分批补细节恰恰排在它后面 —— 那会让「分批补细节」永远跑不到。
+ * - [Stage.FINAL]：分批补完之后再做，额外查 goal/criteria 是否为空、单元数是否与规格一致。
  */
 object OutlineValidator {
 
-    fun validate(outline: ProjectOutline, spec: ProjectSpec? = null): PlanValidation {
+    enum class Stage {
+        /** 骨架：只有标题/依赖，允许 goal 与 completionCriteria 为空。 */
+        SKELETON,
+
+        /** 成品：分批补完之后，字段必须齐全。 */
+        FINAL,
+    }
+
+    fun validate(
+        outline: ProjectOutline,
+        spec: ProjectSpec? = null,
+        stage: Stage = Stage.FINAL,
+    ): PlanValidation {
         val problems = mutableListOf<PlanProblem>()
 
         if (outline.units.isEmpty()) {
@@ -27,6 +45,7 @@ object OutlineValidator {
                 message = "单元 id 重复：" + id.value + "，出现 " + dup.size + " 次",
                 blocking = true,
                 unitId = id,
+                unitIndex = dup.first().index,
             )
         }
 
@@ -35,20 +54,30 @@ object OutlineValidator {
                 code = "duplicate-index",
                 message = "单元序号重复：" + index + "，出现 " + dup.size + " 次",
                 blocking = true,
+                unitIndex = index,
             )
         }
 
-        outline.units.forEach { u ->
-            if (u.goal.isBlank()) {
-                problems += PlanProblem("blank-goal", "单元缺少目标", blocking = true, unitId = u.unitId)
-            }
-            if (u.completionCriteria.isEmpty()) {
-                problems += PlanProblem(
-                    code = "no-criteria",
-                    message = "单元缺少结束条件，无法判断是否完成：" + u.title,
-                    blocking = true,
-                    unitId = u.unitId,
-                )
+        if (stage == Stage.FINAL) {
+            outline.units.forEach { u ->
+                if (u.goal.isBlank()) {
+                    problems += PlanProblem(
+                        code = "blank-goal",
+                        message = "单元缺少目标：" + u.title,
+                        blocking = true,
+                        unitId = u.unitId,
+                        unitIndex = u.index,
+                    )
+                }
+                if (u.completionCriteria.isEmpty()) {
+                    problems += PlanProblem(
+                        code = "no-criteria",
+                        message = "单元缺少结束条件，无法判断是否完成：" + u.title,
+                        blocking = true,
+                        unitId = u.unitId,
+                        unitIndex = u.index,
+                    )
+                }
             }
         }
 
@@ -60,12 +89,16 @@ object OutlineValidator {
                     message = "依赖了不存在的单元：" + missing.value,
                     blocking = true,
                     unitId = u.unitId,
+                    unitIndex = u.index,
                 )
             }
         }
 
         outline.units.filter { it.dependsOn.contains(it.unitId) }.forEach { u ->
-            problems += PlanProblem("self-dependency", "单元依赖了自己", blocking = true, unitId = u.unitId)
+            problems += PlanProblem(
+                "self-dependency", "单元依赖了自己",
+                blocking = true, unitId = u.unitId, unitIndex = u.index,
+            )
         }
 
         cyclesOf(outline.units).forEach { idsInCycle ->
@@ -77,7 +110,9 @@ object OutlineValidator {
             )
         }
 
-        if (spec != null && spec.unitCount > 0 && outline.units.size != spec.unitCount) {
+        // 单元数只在成品阶段比：骨架阶段模型可能只给了部分标题，
+        // 分批补细节也不会增加单元数，所以这里必须等它补完再判。
+        if (stage == Stage.FINAL && spec != null && spec.unitCount > 0 && outline.units.size != spec.unitCount) {
             problems += PlanProblem(
                 code = "unit-count-mismatch",
                 message = "规划了 " + outline.units.size + " 个单元，规格要求 " + spec.unitCount + " 个",

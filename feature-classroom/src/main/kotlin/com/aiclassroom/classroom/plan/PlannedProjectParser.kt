@@ -26,6 +26,8 @@ object PlannedProjectParser {
         rawRequest: String,
         fallbackUnitCount: Int,
         now: EpochMillis,
+        /** 骨架阶段只做结构校验；成品阶段才要求 goal/criteria 齐全。 */
+        stage: OutlineValidator.Stage = OutlineValidator.Stage.FINAL,
     ): Parsed {
         val jsonText = StructuredPayload.extract(raw)
             ?: return Parsed(null, null, listOf(PlanProblem("no-json", "规划输出里没有完整 JSON", blocking = true)))
@@ -35,9 +37,12 @@ object PlannedProjectParser {
         val o = root.asObject()
         val specObj = o["spec"].asObject()
 
-        val unitCount = specObj["unitCount"].asInt()
-            ?: o["units"].asArray().size
-            ?: fallbackUnitCount
+        // 注意 asArray() 对「字段缺失」返回空列表而不是 null，所以原来的
+        // `?: o["units"].asArray().size ?: fallbackUnitCount` 里第二段是死代码。
+        // 而且就算写成活的也是错的：模型没报 unitCount 时拿「它自己写了几个」
+        // 当用户要求，会让后面 unit-count-mismatch 这道防线永远相等、永不触发。
+        // 规格里的 unitCount 是「用户要几节」，只能来自调用方要求，不能来自模型产出。
+        val unitCount = specObj["unitCount"].asInt()?.takeIf { it > 0 } ?: fallbackUnitCount
 
         val spec = ProjectSpec(
             projectId = projectId,
@@ -65,6 +70,7 @@ object PlannedProjectParser {
             version = 1,
             now = now,
             spec = spec,
+            stage = stage,
         )
 
         val problems = outlineParsed.problems.toMutableList()

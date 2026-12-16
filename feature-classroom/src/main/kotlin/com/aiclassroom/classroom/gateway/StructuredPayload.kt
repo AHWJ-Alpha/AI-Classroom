@@ -29,7 +29,15 @@ object StructuredPayload {
         return extractBalanced(text)
     }
 
-    /** 扫描第一段括号平衡的子串；不平衡返回 null。字符串里的括号不计入深度。 */
+    /**
+     * 扫描第一段括号平衡的子串；不平衡返回 null。字符串里的括号不计入深度。
+     *
+     * `{` 总是 JSON 对象的起点；`[` 只有在**像 JSON 数组**时才算 ——
+     * 判据是它后面第一个非空白字符是 `{`、`"`、`[`、`]` 或数字。
+     * 没有这道判断，模型在 JSON 前面写一句「以下是总纲 [JSON]：」时，
+     * 这里会从那个 `[` 开始配对，把 `[JSON]` 当成数组返回，
+     * 调用方拿去解析必然失败，用户看到的是「规划 JSON 无法解析」。
+     */
     fun extractBalanced(text: String): String? {
         var start = -1
         var depth = 0
@@ -39,7 +47,7 @@ object StructuredPayload {
         while (i < text.length) {
             val c = text[i]
             if (start < 0) {
-                if (c == '{' || c == '[') {
+                if (c == '{' || (c == '[' && looksLikeArrayStart(text, i))) {
                     start = i
                     depth = 1
                 }
@@ -66,5 +74,16 @@ object StructuredPayload {
             i++
         }
         return null
+    }
+
+    /** `[` 后面第一个非空白字符是不是合法的数组首元素起点。 */
+    private fun looksLikeArrayStart(text: String, bracketIndex: Int): Boolean {
+        var j = bracketIndex + 1
+        while (j < text.length && text[j].isWhitespace()) j++
+        if (j >= text.length) return false
+        return when (val next = text[j]) {
+            '{', '"', '[', ']' -> true
+            else -> next.isDigit() || next == '-' || next == 't' || next == 'f' || next == 'n'
+        }
     }
 }

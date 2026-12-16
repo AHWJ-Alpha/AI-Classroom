@@ -92,7 +92,11 @@ class RunEngine(
             val skipIds = skipped.map { it.first }.toSet()
             val candidates = units.filterNot { it.id in skipIds }
             val next = if (onlyUnitId != null) {
-                units.firstOrNull { it.id == onlyUnitId && it.status != UnitStatus.READY }
+                // 必须从 candidates 里挑，不能直接读 units：
+                // 单节生成失败后（Failed / NeedsAttention）单元状态通常不是 READY，
+                // 读 units 会让同一节被无限重选 —— 每轮跑一次完整生成，
+                // 直到撞上 maxUnitsPerRun(200)。真机上「点一下单节、额度哗哗掉」就是这个。
+                candidates.firstOrNull { it.id == onlyUnitId && it.status != UnitStatus.READY }
             } else {
                 UnitExecutor.nextReadyUnit(candidates)
             }
@@ -125,7 +129,21 @@ class RunEngine(
                     }
                     else -> RunOutcome.Stalled(
                         committed,
-                        "还有 " + remaining.size + " 个单元无法开始（依赖未完成）",
+                        // 必须把「哪几节失败、为什么失败」带出来。
+                        // 以前只说「还有 N 个单元无法开始（依赖未完成）」，
+                        // 用户完全不知道真正的原因（可能是某节篇幅超限、状态提取失败…），
+                        // 只能反复点生成。
+                        buildString {
+                            append("还有 ").append(remaining.size).append(" 个单元无法开始（依赖未完成）")
+                            if (skipped.isNotEmpty()) {
+                                append("；已跳过的单元：")
+                                append(skipped.take(3).joinToString("；") { (id, reason) ->
+                                    "第 " + (units.firstOrNull { it.id == id }?.index?.toString() ?: "?") +
+                                        " 节 " + reason
+                                })
+                                if (skipped.size > 3) append("；等共 ").append(skipped.size).append(" 节")
+                            }
+                        },
                     )
                 }
             }

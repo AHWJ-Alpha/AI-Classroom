@@ -15,7 +15,9 @@ import com.aiclassroom.classroom.gateway.ModelRequests
 import com.aiclassroom.classroom.query.ProjectContext
 import com.aiclassroom.classroom.gateway.ModelMessage
 import com.aiclassroom.classroom.gateway.ModelRequest
+import com.aiclassroom.classroom.plan.OutlineValidator
 import com.aiclassroom.classroom.plan.PlannedProjectParser
+import com.aiclassroom.classroom.plan.PlanMessages
 import com.aiclassroom.classroom.prompt.PlannerBatch
 import com.aiclassroom.classroom.prompt.PlannerPrompt
 import com.aiclassroom.classroom.repository.ClassroomStore
@@ -385,18 +387,34 @@ class ClassroomService(
         if (call.error != null) return PlanResult.Failed("调用失败：" + call.error)
         if (call.finishReason is FinishReason.Length) return PlanResult.Failed("规划输出被截断")
 
+        // 骨架阶段只做结构校验：模型此时本来就只被要求写标题，
+        // 如果这里就要求 goal/completionCriteria 齐全，会整体作废，
+        // 而「分批补细节」恰恰排在它后面 —— 那等于分批机制永远跑不到。
+        // 成品校验（goal/criteria/单元数）放到补完之后再做。
         val parsed = PlannedProjectParser.parse(
             raw = call.content,
             projectId = projectId,
             rawRequest = rawRequest,
             fallbackUnitCount = desiredUnits,
             now = clock(),
+            stage = if (skeletonFirst) OutlineValidator.Stage.SKELETON else OutlineValidator.Stage.FINAL,
         )
-        if (!parsed.ok) {
-            return PlanResult.Invalid(parsed.problems.map { it.message })
+        val spec = parsed.spec
+        var outline = parsed.outline
+        // 结构性错误（空总纲、依赖成环、id 重复、JSON 坏掉）无论哪一档都必须拦。
+        // 字段缺失类问题在骨架阶段不算错，交给下面补。
+        val blocking = parsed.problems.filter { it.blocking }
+        if (spec == null || outline == null) {
+            return PlanResult.Invalid(listOf(PlanMessages.summarize(blocking).ifBlank { "规划输出不可用" }))
         }
-        val spec = parsed.spec!!
-        var outline = parsed.outline!!
+        if (blocking.isNotEmpty() && !skeletonFirst) {
+            return PlanResult.Invalid(listOf(PlanMessages.summarize(blocking)))
+        }
+        if (blocking.any { it.code in STRUCTURAL_CODES }) {
+            return PlanResult.Invalid(listOf(PlanMessages.summarize(blocking)))
+        }
+
+        var placeholderUnits = 0
         if (skeletonFirst) {
             val titles = outline.units.sortedBy { it.index }.map { it.title }
             val details = mutableMapOf<Int, PlannerBatch.UnitDetail>()
@@ -418,14 +436,41 @@ class ClassroomService(
                 if (detailCall.error == null) {
                     PlannerBatch.parse(detailCall.content, from, to).forEach { details[it.index] = it }
                 }
+                // 这一批没拿到任何细节（调用失败 / 返回空 / 格式不对）：
+                // 用标题兜底，别让整次规划因为一批失败而作废。
+                if ((from..to).none { it in details }) {
+                    PlannerBatch.fallback(titles, from, to).forEach { details[it.index] = it }
+                }
                 from = to + 1
             }
-            if (details.isEmpty()) return PlanResult.Failed("分批补写单元细节失败")
+            // 分批补细节是「尽力而为」：某一批失败不该让整次规划作废。
+            // 补不到的单元用标题兜底，让用户至少能开始写，再在「调整方向」里改。
             outline = outline.copy(
                 units = outline.units.map { u ->
-                    val d = details[u.index] ?: return@map u
-                    u.copy(goal = d.goal, completionCriteria = d.criteria.ifEmpty { u.completionCriteria })
+                    val d = details[u.index]
+                    val goal = d?.goal?.takeIf { it.isNotBlank() } ?: u.goal.takeIf { it.isNotBlank() }
+                    val criteria = d?.criteria?.takeIf { it.isNotEmpty() }
+                        ?: u.completionCriteria.takeIf { it.isNotEmpty() }
+                    if (goal == null || criteria == null) placeholderUnits++
+                    u.copy(
+                        goal = goal ?: u.title.ifBlank { "第 " + u.index + " 段" },
+                        completionCriteria = criteria ?: listOf("这一段写完"),
+                    )
                 },
+            )        }
+
+        // 补完之后才做成品校验：此时还缺字段就是真的缺。
+        val finalProblems = OutlineValidator
+            .validate(outline, spec, OutlineValidator.Stage.FINAL)
+            .blocking
+        if (finalProblems.isNotEmpty()) {
+            return PlanResult.Invalid(listOf(PlanMessages.summarize(finalProblems)))
+        }
+        if (placeholderUnits > 0) {
+            // 不阻断，但要让用户知道有几节是占位目标，建议手动调整。
+            android.util.Log.w(
+                "ClassroomService",
+                "规划完成：$placeholderUnits 个单元使用了占位目标/结束条件",
             )
         }
 
@@ -571,9 +616,14 @@ class ClassroomService(
         }
 
         // 取得项目执行权后才恢复单元；此前不能触碰其他仍有效执行者的现场。
+        //
+        // 只清「生成中」这类中断状态，**不动 DRAFT_READY**：
+        // 它表示「草稿已写好、等着提交」，打回 PLANNED 会让界面显示「待生成」、
+        // 用户以为进度没了，而 nextReadyUnit 现在已经会挑 DRAFT_READY，
+        // 引擎会复用同一候选接着写/直接提交，不需要也不应该重置它。
         store.transaction {
             for (u in store.units(projectId)) {
-                if (u.status in setOf(UnitStatus.GENERATING, UnitStatus.REVIEWING, UnitStatus.REVISING, UnitStatus.DRAFT_READY))
+                if (u.status in setOf(UnitStatus.GENERATING, UnitStatus.REVIEWING, UnitStatus.REVISING))
                     store.upsertUnit(u.copy(status = UnitStatus.PLANNED))
             }
             store.project(projectId)?.let {
@@ -702,6 +752,18 @@ class ClassroomService(
     ): Boolean = sourceSettingsChangedForTest(previous, next)
 
     companion object {
+        /**
+         * 无论骨架还是成品阶段都必须拦的结构性错误。
+         *
+         * 其余（blank-goal / no-criteria / unit-count-mismatch）在骨架阶段不算错：
+         * 模型此刻只被要求写标题，分批补细节会把它补齐。
+         */
+        private val STRUCTURAL_CODES = setOf(
+            "empty", "no-units", "no-json", "bad-json",
+            "duplicate-id", "duplicate-index", "dependency-cycle",
+            "self-dependency", "unknown-dependency",
+        )
+
         /** 供测试直接验证判定逻辑，不依赖整个服务实例。 */
         internal fun sourceSettingsChangedForTest(
             previous: com.aiclassroom.classroom.domain.ContextSnapshot?,
