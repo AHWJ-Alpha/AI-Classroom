@@ -47,12 +47,41 @@ sealed interface LengthPlan {
         /** 分段硬上限。 */
         const val MAX_SEGMENTS_HARD = 12
 
+        /** 超长篇一次规划允许的最大节数（30 万字 / 4000 字 = 75 节，留足余量）。 */
+        const val MAX_PLANNED_UNITS = 400
+
         private val DEFAULTS = mapOf(
             ProjectType.SCENE to 4_000,
             ProjectType.NOVEL to 6_000,
             ProjectType.TEXT_GAL to 2_500,
             ProjectType.TEACHING to 2_000,
         )
+
+        /**
+         * 按用户说的总字数估算需要多少节。
+         *
+         * 为什么需要它：规划器原来固定按 8 节出总纲，写「30 万字」时
+         * 300000 / 8 = 37500 字/节，直接超过单节上限 20000 被拒绝 ——
+         * 不是撑不住，是节数没跟着总字数走。
+         *
+         * 规则：
+         * - 用户显式给了「每节 N 字」→ 不干预，节数由总纲定；
+         * - 只有总字数 → 按该类型的默认单节目标摊开（场景 4000 / 小说 6000…）；
+         * - 计算结果不小于当前节数时保持原值；
+         * - 上限 [MAX_PLANNED_UNITS]。
+         */
+        fun suggestUnitCount(rawRequest: String, type: ProjectType, current: Int): Int {
+            val text = rawRequest.replace("\\s+".toRegex(), "")
+            if (perUnitWords(text) != null) return current
+            val total = totalWords(text) ?: Regex("(?:大约|约|共)?([0-9]+(?:\\.[0-9]+)?)(万?)字")
+                .find(text)?.let { scaled(it.groupValues[1], it.groupValues[2] == "万") }
+                ?: return current
+            if (total <= 0) return current
+            val per = DEFAULTS[type] ?: 4_000
+            val needed = ceilDiv(total, per)
+            if (needed <= current) return current
+            return needed.coerceAtMost(MAX_PLANNED_UNITS)
+        }
 
         /**
          * 解析篇幅。

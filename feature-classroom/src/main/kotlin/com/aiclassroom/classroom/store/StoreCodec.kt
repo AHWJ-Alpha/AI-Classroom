@@ -28,6 +28,9 @@ object StoreCodec {
         "sourceConversationId" to Json.of(p.sourceConversationId),
         "sourceDisplayNameSnapshot" to Json.of(p.sourceDisplayNameSnapshot),
         "binding" to Json.of(p.binding.name),
+        // 旧存档没有 intent：写的时候只在非空时输出，避免给老项目塞一堆空字段。
+        "intent" to (if (p.intent.isEmpty && p.intent.stage == IntentStage.DISCUSSING) Json.Null
+            else intent(p.intent)),
     )
 
     fun project(j: Json): ClassroomProject {
@@ -46,6 +49,49 @@ object StoreCodec {
             sourceConversationId = o["sourceConversationId"].asString(),
             sourceDisplayNameSnapshot = o["sourceDisplayNameSnapshot"].asString(),
             binding = enumOr(o["binding"].asString(), BindingStatus.UNBOUND),
+            intent = o["intent"].takeIf { it is Json.Obj }?.let { intent(it) } ?: WorkIntent(),
+        )
+    }
+
+    // ---------- 作品意图 ----------
+
+    fun intent(i: WorkIntent): Json = Json.obj(
+        "oneLiner" to Json.of(i.oneLiner),
+        "genre" to Json.of(i.genre),
+        "target" to (i.target?.let { t ->
+            Json.obj(
+                "words" to (t.words?.let(Json::of) ?: Json.Null),
+                "volumes" to (t.volumes?.let(Json::of) ?: Json.Null),
+                "units" to (t.units?.let(Json::of) ?: Json.Null),
+            )
+        } ?: Json.Null),
+        "doneWhen" to Json.arr(i.doneWhen.map { Json.of(it) }),
+        "corePremises" to Json.arr(i.corePremises.map { Json.of(it) }),
+        "avoid" to Json.arr(i.avoid.map { Json.of(it) }),
+        "stage" to Json.of(i.stage.name),
+        "confirmedAt" to (i.confirmedAt?.let(Json::of) ?: Json.Null),
+        "updatedAt" to Json.of(i.updatedAt),
+    )
+
+    fun intent(j: Json): WorkIntent {
+        val o = j.asObject()
+        val t = o["target"].takeIf { it is Json.Obj }?.asObject()
+        return WorkIntent(
+            oneLiner = o["oneLiner"].asString() ?: "",
+            genre = o["genre"].asString() ?: "",
+            target = t?.let {
+                IntentTarget(
+                    words = it["words"].asInt(),
+                    volumes = it["volumes"].asInt(),
+                    units = it["units"].asInt(),
+                )
+            }?.takeIf { !it.isEmpty },
+            doneWhen = o["doneWhen"].asArray().mapNotNull { it.asString() },
+            corePremises = o["corePremises"].asArray().mapNotNull { it.asString() },
+            avoid = o["avoid"].asArray().mapNotNull { it.asString() },
+            stage = enumOr(o["stage"].asString(), IntentStage.DISCUSSING),
+            confirmedAt = o["confirmedAt"].asLong(),
+            updatedAt = o["updatedAt"].asLong() ?: 0,
         )
     }
 

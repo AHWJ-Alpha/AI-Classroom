@@ -4,6 +4,7 @@ import android.content.Context
 import com.aiclassroom.app.model.ChatMessage
 import com.aiclassroom.app.model.Classroom
 import com.aiclassroom.app.model.MemoryCard
+import com.aiclassroom.app.util.latestMemoryCards
 import com.aiclassroom.app.util.memorySourceBatches
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -40,8 +41,11 @@ internal object DiscussionDigest {
         if (messages.isEmpty()) return@withContext emptyList()
 
         // 已经有记忆卡片时优先用它们：那是被总结过的事实，比现场摘要更准。
-        val cards = room.memoryCards.filter { it.summary.isNotBlank() }
-        if (cards.size >= 6) {
+        // 但只要有还没整理的对话，就必须先看新内容 —— 否则卡片永远停在旧状态，
+        // 新讨论根本进不了规划。
+        val cards = latestMemoryCards(room.memoryCards.filter { it.summary.isNotBlank() })
+        val hasPending = room.memoryProcessedCount < messages.size
+        if (!hasPending && cards.size >= 6) {
             return@withContext cards
                 .sortedByDescending { it.priority }
                 .take(MAX_POINTS)

@@ -2,11 +2,23 @@
 
 一间可以持续学习、也可以一起写故事的 AI 课堂。主课堂保留长期脉络，分支课堂容纳临时探索；知识库、角色卡与世界书帮助讲师在长对话里保持设定一致。
 
-[下载 APK](https://github.com/AHWJ-Alpha/AI-Classroom/releases) · [查看 4.3.0 更新](releases/AI-Classroom-4.3.0.md) · [反馈问题](https://github.com/AHWJ-Alpha/AI-Classroom/issues)
+[下载 APK](https://github.com/AHWJ-Alpha/AI-Classroom/releases) · [查看 4.4.0 更新](releases/AI-Classroom-4.4.0.md) · [反馈问题](https://github.com/AHWJ-Alpha/AI-Classroom/issues)
 
-> 当前源码版本：`4.3.0`。已发布版本及安装包以 [GitHub Releases](https://github.com/AHWJ-Alpha/AI-Classroom/releases) 页面为准。Android 最低要求：8.0（API 26）。
+> 当前源码版本：`4.4.0`。已发布版本及安装包以 [GitHub Releases](https://github.com/AHWJ-Alpha/AI-Classroom/releases) 页面为准。Android 最低要求：8.0（API 26）。
 
 本文是当前版本的使用说明。历史更新日志仅描述对应版本的改动；当前功能、支持格式和使用方式以本文为准。
+
+## 4.4.0 有什么新的
+
+| 领域 | 变化 |
+| --- | --- |
+| 记忆 | 每轮对话恢复「记忆压缩」块：常驻前提、章节索引、相关历史事件；按当前对话模糊检索历史，数量随上下文预算变化（1200～6000 字、最多 12 条） |
+| 记忆页 | 新增总览与已整理进度、常驻前提、记忆卡片（情节/进度/偏好/设定、可见性、依据）；角色视角只显示该角色可见的章节与记忆卡 |
+| 导图 | 思维导图融入记忆卡：章节 + 最近记忆卡同图，卡片连到所属章节，其余按语义相似度连线 |
+| 意图 | 新增作品意图 WorkIntent：一句话说明、体裁、目标体量、完成标志、设定与禁止项 |
+| 对话 | 新增 `classroom_status` / `classroom_propose` / `classroom_create` 工具；对话里能查进度、出草案，确认后才创建 |
+| 长篇 | 写「30 万字」时按总字数自动摊开节数（场景 75 节 / 小说 50 节，上限 400），不再被单节上限拒绝 |
+| 修复 | 记忆卡上限恢复 120；课堂快照与讨论摘要取最新事实版本；有新消息时不再被旧卡片短路；记忆页角色视角不漏章节 |
 
 ## 4.3.0 有什么新的
 
@@ -116,6 +128,7 @@ PNG 角色卡需要包含可识别的文本元数据；普通图片文件不等�
 
 以下链接保留各版本发布时的改动记录，不作为当前使用指南。
 
+- [4.4.0](releases/AI-Classroom-4.4.0.md)：记忆压缩回到提示词、记忆页补全与角色视角过滤、记忆卡融入思维导图、作品意图与课堂工具。
 - [4.3.0](releases/AI-Classroom-4.3.0.md)：长篇不再卡死、规划不再整体作废、单节生成不再烧额度。
 - [4.1.1](releases/AI-Classroom-4.1.1.md)：课堂与对话联动、持久后台生成、作品版本与结果回写。
 - [3.3.0](release-notes-3.3.0.md)：对话模型切换、可控推理强度与沉浸式对话布局。

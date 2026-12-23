@@ -18,6 +18,7 @@ import com.aiclassroom.classroom.gateway.ModelRequest
 import com.aiclassroom.classroom.plan.OutlineValidator
 import com.aiclassroom.classroom.plan.PlannedProjectParser
 import com.aiclassroom.classroom.plan.PlanMessages
+import com.aiclassroom.app.util.latestMemoryCards
 import com.aiclassroom.classroom.prompt.PlannerBatch
 import com.aiclassroom.classroom.prompt.PlannerPrompt
 import com.aiclassroom.classroom.repository.ClassroomStore
@@ -114,6 +115,11 @@ class ClassroomService(
         /** 来源对话 id：项目归属靠它，不靠「当前打开的是哪个」。 */
         sourceConversationId: String? = null,
         sourceDisplayName: String? = null,
+        /**
+         * 作品意图。从对话里 `classroom_propose` 出来的草案由用户确认后传进来；
+         * 手动新建的项目可以不传，之后在课堂页补。
+         */
+        intent: WorkIntent? = null,
     ): ClassroomProject {
         val now = clock()
         val project = ClassroomProject(
@@ -126,6 +132,12 @@ class ClassroomService(
             sourceConversationId = sourceConversationId,
             sourceDisplayNameSnapshot = sourceDisplayName,
             binding = if (sourceConversationId != null) BindingStatus.BOUND else BindingStatus.UNBOUND,
+            // 传进来的意图视为用户已确认（它是从草案卡片点「就按这个建」来的）。
+            intent = intent?.copy(
+                stage = IntentStage.CONFIRMED,
+                confirmedAt = now,
+                updatedAt = now,
+            ) ?: WorkIntent(),
         )
         store.createProject(project)
         // 原始需求立刻落库：之后规划再改也回得到用户最初的话。
@@ -226,6 +238,64 @@ class ClassroomService(
     /** 当前对话下可讨论的项目（用于消歧：多个项目并存时不要偷偷选最后一个）。 */
     fun discussableProjects(sourceConversationId: String): List<ClassroomProject> =
         projectsOf(sourceConversationId)
+
+    // ---------- 作品意图 ----------
+
+    /** 读一个项目的意图；旧项目没有时返回空意图（stage=DISCUSSING）。 */
+    fun intentOf(projectId: ProjectId): WorkIntent =
+        store.project(projectId)?.intent ?: WorkIntent()
+
+    /**
+     * 更新意图。
+     *
+     * 只有 [confirmed] 为真时才把 stage 推到 CONFIRMED 并记确认时间 ——
+     * 草案（对话里 propose 出来的）不落库，也就不该走到这里。
+     */
+    fun updateIntent(projectId: ProjectId, intent: WorkIntent, confirmed: Boolean = false): Boolean =
+        store.transaction {
+            val project = store.project(projectId) ?: return@transaction false
+            val now = clock()
+            val next = intent.copy(
+                stage = when {
+                    confirmed -> IntentStage.CONFIRMED
+                    intent.stage == IntentStage.DISCUSSING -> IntentStage.PROPOSED
+                    else -> intent.stage
+                },
+                confirmedAt = if (confirmed) now else intent.confirmedAt,
+                updatedAt = now,
+            )
+            store.updateProject(project.copy(intent = next, updatedAt = now))
+            true
+        }
+
+    /**
+     * 给对话用的「本对话在写什么」摘要。
+     *
+     * 每次对话请求都会带上它 —— 这是「对话知道有这个课堂」的唯一入口。
+     * 项目多时只给一行一个，不展开；一个都没有时返回空串。
+     */
+    fun worksBriefFor(sourceConversationId: String, maxItems: Int = 6): String {
+        val bound = projectsOf(sourceConversationId).take(maxItems)
+        if (bound.isEmpty()) return ""
+        return buildString {
+            bound.forEach { project ->
+                append("- 《").append(project.title).append("》")
+                val intent = project.intent
+                if (intent.oneLiner.isNotBlank()) append("：").append(intent.oneLiner)
+                append(" · ").append(project.type.label)
+                val units = store.units(project.id)
+                if (units.isNotEmpty()) {
+                    val done = units.count { it.status == UnitStatus.READY }
+                    append(" · ").append(done).append("/").append(units.size).append(" 节")
+                    if (done == units.size) append("（已完成）")
+                } else {
+                    append(" · 还没规划")
+                }
+                intent.target?.words?.let { append(" · 目标 ").append(it).append(" 字") }
+                appendLine()
+            }
+        }.trim()
+    }
 
     /**
      * 拍一张来源上下文快照。
@@ -355,11 +425,15 @@ class ClassroomService(
         val rawRequest = store.latestSpec(projectId)?.rawRequest.orEmpty()
         if (rawRequest.isBlank()) return PlanResult.Failed("没有原始需求")
 
+        // 总字数决定节数：写「30 万字」时按默认 8 节摊出 37500 字/节，
+        // 超过单节上限 20000 会被直接拒绝。先把节数按默认单节目标摊开，
+        // 再交给规划器去出总纲（30 万字 → 场景 75 节 / 小说 50 节）。
+        val effectiveUnits = LengthPlan.suggestUnitCount(rawRequest, project.type, desiredUnits)
 
         val gateway = gatewayFactory(policy, apiKey)
         // 单元多时先要骨架，细节随后分批追问：一次写完所有单元的目标必然被输出上限截断，
         // 正确做法是分几次写、由程序合并，而不是让模型少写细节。
-        val skeletonFirst = desiredUnits > PlannerPrompt.BATCH
+        val skeletonFirst = effectiveUnits > PlannerPrompt.BATCH
         // 规划之前先确保讨论要点就绪：记忆卡片是后台异步生成的，带延迟，
         // 规划跑得比它快时卡片还没生成，规划器就只看得到那一句话。
         // 这里补一次同步摘要（不写回记忆卡片，只保证这一次规划看得见）。
@@ -373,7 +447,7 @@ class ClassroomService(
                         PlannerPrompt.build(
                             rawRequest = rawRequest,
                             type = project.type,
-                            desiredUnits = desiredUnits,
+                            desiredUnits = effectiveUnits,
                             snapshot = store.latestSnapshot(projectId),
                             // 用户通常先在对话里把设定聊清楚，再来课堂说一句「按我们聊的写」。
                             // 规划看不到讨论记录就只能重新发明一套，与讨论结果脱节。
@@ -395,7 +469,7 @@ class ClassroomService(
             raw = call.content,
             projectId = projectId,
             rawRequest = rawRequest,
-            fallbackUnitCount = desiredUnits,
+            fallbackUnitCount = effectiveUnits,
             now = clock(),
             stage = if (skeletonFirst) OutlineValidator.Stage.SKELETON else OutlineValidator.Stage.FINAL,
         )
@@ -676,8 +750,8 @@ class ClassroomService(
      */
     private fun priorTurnsOf(projectId: ProjectId): List<Pair<String, String>> {
         val room = sourceRoom(projectId) ?: return emptyList()
-        val cards = room.memoryCards
-            .filter { it.summary.isNotBlank() }
+        // 同一事实可能存了多个版本（用于时间回溯），这里要的是最新版本。
+        val cards = latestMemoryCards(room.memoryCards.filter { it.summary.isNotBlank() })
             .sortedByDescending { it.priority }
             .take(8)
             .map { "fact" to (it.title + "：" + it.summary).trim() }
@@ -704,8 +778,9 @@ class ClassroomService(
     ): List<String> {
         val room = sourceRoom(projectId) ?: return emptyList()
         // 记忆卡片够多就直接用：那是后台已经总结好的事实，比现场摘要更准也更省一次调用。
-        val cards = room.memoryCards.filter { it.summary.isNotBlank() }
-        if (cards.size >= 6) {
+        val cards = latestMemoryCards(room.memoryCards.filter { it.summary.isNotBlank() })
+        val hasPending = room.memoryProcessedCount < room.messages.size
+        if (!hasPending && cards.size >= 6) {
             return cards.sortedByDescending { it.priority }.take(24)
                 .map { (it.title + "：" + it.summary).trim().take(300) }
         }

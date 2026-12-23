@@ -66,9 +66,16 @@ class PermissionGate(
             toolName == "plugin_install" -> "安装一个插件"
             toolName.startsWith("media_") -> "读取当前播放的音乐"
             toolName == "generate_image" -> "调用生图接口"
+            toolName == "classroom_create" -> "创建一部长篇作品（课堂）"
             else -> toolName
         }
-        val hint = Regex("\"(url|filename|query|path)\"\\s*:\\s*\"([^\"]{0,60})")
+        // 建作品时要让用户看到建的是哪一部，而不是一串工具名。
+        val hintRegex = if (toolName == "classroom_create") {
+            Regex("\"(title)\"\\s*:\\s*\"([^\"]{0,40})")
+        } else {
+            Regex("\"(url|filename|query|path)\"\\s*:\\s*\"([^\"]{0,60})")
+        }
+        val hint = hintRegex
             .find(argumentsJson)
             ?.groupValues?.getOrNull(2)
             ?.takeIf { it.isNotBlank() }

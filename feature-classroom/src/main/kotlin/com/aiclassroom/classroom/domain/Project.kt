@@ -29,6 +29,13 @@ data class ClassroomProject(
     /** 创建时的对话显示名，仅用于展示，绝不作为归属键。 */
     val sourceDisplayNameSnapshot: String? = null,
     val binding: BindingStatus = BindingStatus.UNBOUND,
+    /**
+     * 作品意图：这个课堂到底在写什么。
+     *
+     * 旧项目没有这个字段，读回来是 [WorkIntent] 的空默认值（stage=DISCUSSING）；
+     * 界面据此显示「未设置意图」，用户点一下再用 rawRequest 补出来。
+     */
+    val intent: WorkIntent = WorkIntent(),
 )
 
 /** 项目与来源对话的关联状态。 */

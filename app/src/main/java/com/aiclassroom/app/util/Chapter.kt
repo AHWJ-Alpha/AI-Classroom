@@ -11,6 +11,7 @@ package com.aiclassroom.app.util
 import com.aiclassroom.app.model.ChatMessage
 import com.aiclassroom.app.model.ChapterLink
 import com.aiclassroom.app.model.ConversationChapter
+import com.aiclassroom.app.model.MemoryCard
 import com.aiclassroom.app.util.CHAPTER_SIZE
 import org.json.JSONObject
 
@@ -28,6 +29,98 @@ internal fun buildChapterLinks(chapters: List<ConversationChapter>): List<Chapte
         }
     }
     return links.distinctBy { minOf(it.from, it.to) to maxOf(it.from, it.to) }.take(32)
+}
+
+/**
+ * 思维导图节点：章节和记忆卡都进同一张图。
+ *
+ * 以前导图只显示章节，用户看不到从对话里提炼的事实/剧情事件；
+ * 这里把当前视角可见的记忆卡也放进来，并保留它们与章节、彼此之间的连线。
+ */
+internal data class MindNode(
+    val key: String,
+    val title: String,
+    val summary: String,
+    val kind: String,
+    val startIndex: Int,
+    val endIndex: Int,
+    val typeLabel: String = "",
+)
+
+private const val MIND_MAP_MAX_CHAPTERS = 12
+private const val MIND_MAP_MAX_CARDS = 8
+
+internal fun memoryMindNodes(
+    chapters: List<ConversationChapter>,
+    cards: List<MemoryCard>,
+): List<MindNode> {
+    val chapterNodes = chapters.takeLast(MIND_MAP_MAX_CHAPTERS).map { chapter ->
+        MindNode(
+            key = "chapter:${chapter.startIndex}-${chapter.endIndex}",
+            title = chapter.title.ifBlank { "章节" },
+            summary = chapter.summary,
+            kind = "chapter",
+            startIndex = chapter.startIndex,
+            endIndex = chapter.endIndex,
+        )
+    }
+    val cardNodes = cards.take(MIND_MAP_MAX_CARDS).map { card ->
+        MindNode(
+            key = "card:${card.factId}@${card.endIndex}:${card.title}",
+            title = card.title.ifBlank { "记忆" },
+            summary = card.summary,
+            kind = "card",
+            startIndex = card.startIndex,
+            endIndex = card.endIndex,
+            typeLabel = card.type,
+        )
+    }
+    return chapterNodes + cardNodes
+}
+
+/**
+ * 导图连线：章节按时间相邻；记忆卡连到所属章节；其余按关键词向量余弦相似度连接。
+ */
+internal fun buildMindLinks(nodes: List<MindNode>): List<ChapterLink> {
+    if (nodes.size < 2) return emptyList()
+    val links = linkedMapOf<Pair<Int, Int>, Float>()
+    fun relate(a: Int, b: Int, weight: Float) {
+        if (a == b) return
+        val key = if (a < b) a to b else b to a
+        links[key] = maxOf(links[key] ?: 0f, weight)
+    }
+
+    val chapterIndexes = nodes.indices.filter { nodes[it].kind == "chapter" }
+    chapterIndexes.zipWithNext { a, b -> relate(a, b, 0.35f) }
+
+    nodes.forEachIndexed { index, node ->
+        if (node.kind != "card") return@forEachIndexed
+        val owner = chapterIndexes.lastOrNull { chapterIndex ->
+            val chapter = nodes[chapterIndex]
+            chapter.startIndex <= node.startIndex && node.endIndex <= chapter.endIndex
+        } ?: chapterIndexes.lastOrNull { chapterIndex ->
+            nodes[chapterIndex].startIndex <= node.startIndex
+        }
+        if (owner != null) relate(owner, index, 0.55f)
+    }
+
+    val vectors = nodes.map { node ->
+        extractKeywords(node.title + " " + node.summary + " " + node.typeLabel)
+            .groupingBy { it }.eachCount().mapValues { it.value.toFloat() }
+    }
+    val similarities = mutableListOf<Triple<Int, Int, Float>>()
+    for (i in nodes.indices) {
+        for (j in i + 1 until nodes.size) {
+            val similarity = cosineSimilarity(vectors[i], vectors[j])
+            if (similarity > 0.08f) {
+                similarities += Triple(i, j, similarity.coerceIn(0.12f, 1f))
+            }
+        }
+    }
+    similarities.sortedByDescending { it.third }.take(24).forEach { (a, b, weight) ->
+        relate(a, b, weight)
+    }
+    return links.map { (pair, weight) -> ChapterLink(pair.first, pair.second, weight) }
 }
 
 internal fun chapterVector(chapter: ConversationChapter): Map<String, Float> =

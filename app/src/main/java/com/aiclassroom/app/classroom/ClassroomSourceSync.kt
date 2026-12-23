@@ -1,6 +1,7 @@
 package com.aiclassroom.app.classroom
 
 import android.content.Context
+import com.aiclassroom.app.util.latestMemoryCards
 import com.aiclassroom.classroom.domain.ContextSnapshot
 import com.aiclassroom.classroom.domain.ProjectId
 
@@ -50,7 +51,9 @@ object ClassroomSourceSync {
                         content = f.content,
                     )
                 },
-                facts = source.memoryCards.map { c ->
+                // 只取每个事实的最新版本：mergeMemoryCards 会保留历史版本，
+                // 不去重的话 take(40) 取到的是最早的 40 个版本，新事实永远进不来。
+                facts = latestMemoryCards(source.memoryCards).map { c ->
                     com.aiclassroom.classroom.domain.SnapshotFact(
                         content = c.title + "：" + c.summary,
                         visibility = com.aiclassroom.classroom.domain.VisibilityRules.fromLegacy(c.visibility),

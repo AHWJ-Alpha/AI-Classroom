@@ -68,6 +68,12 @@ object ToolPermissions {
         PermissionRule("plugin_install", ToolPermission.ASK),
         // 考试工具：纯本地状态，不问。
         PermissionRule("exam_", ToolPermission.ALLOW),
+        // 课堂（写长篇的地方）：
+        // - 查进度 / 出草案都是只读或只显示，不落库，不问；
+        // - 真建项目有副作用，必须问。
+        PermissionRule("classroom_status", ToolPermission.ALLOW),
+        PermissionRule("classroom_propose", ToolPermission.ALLOW),
+        PermissionRule("classroom_create", ToolPermission.ASK),
         // 音乐 / 正在播放：读系统媒体状态。
         PermissionRule("media_", ToolPermission.ASK),
     )

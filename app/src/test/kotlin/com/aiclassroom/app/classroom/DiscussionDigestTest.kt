@@ -40,12 +40,33 @@ class DiscussionDigestTest {
     fun 卡片够多时直接用卡片不调模型() = runBlocking {
         val cards = (1..8).map { card("要点" + it, "内容" + it) }
         var called = false
-        val points = DiscussionDigest.build(room(listOf(ChatMessage("user", "聊了很久")), cards), 0) { _, _ ->
+        val source = room(listOf(ChatMessage("user", "聊了很久")), cards).apply {
+            // 这些消息已经整理过了，才允许直接用卡片。
+            memoryProcessedCount = 1
+        }
+        val points = DiscussionDigest.build(source, 0) { _, _ ->
             called = true
             null
         }
         assertTrue("卡片够用就不该再调模型", !called)
         assertTrue(points.size >= 6)
+    }
+
+    @Test
+    fun 有未整理的新消息时即使卡片很多也要整理新内容() = runBlocking {
+        val cards = (1..8).map { card("旧要点" + it, "旧内容" + it) }
+        var called = false
+        // memoryProcessedCount = 0，消息有 2 条 —— 说明还有没整理的新讨论。
+        val source = room(
+            listOf(ChatMessage("user", "新设定：主角改成女医生"), ChatMessage("assistant", "好")),
+            cards,
+        )
+        val points = DiscussionDigest.build(source, 0) { _, _ ->
+            called = true
+            "- 主角改成女医生"
+        }
+        assertTrue("有新消息就必须整理，不能只看旧卡片", called)
+        assertEquals(listOf("主角改成女医生"), points)
     }
 
     @Test

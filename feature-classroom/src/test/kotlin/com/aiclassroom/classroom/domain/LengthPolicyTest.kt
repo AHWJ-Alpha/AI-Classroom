@@ -79,4 +79,44 @@ class LengthPolicyTest {
         val big = ok("每节 20000 字")
         assertTrue(big.maxSegments <= LengthPlan.MAX_SEGMENTS_HARD)
     }
+
+    // ---------- 超长篇：总字数决定节数 ----------
+
+    @Test
+    fun `三十万字按默认单节目标摊成足够节数`() {
+        // 300000 / 8 = 37500 字/节，超过单节上限会被直接拒绝。
+        // 先按默认单节目标 4000（场景）摊开 → 75 节。
+        assertTrue(
+            LengthPlan.suggestUnitCount("写一个30万字的长篇", ProjectType.SCENE, 8) >= 70,
+            "30 万字不能还按 8 节摊",
+        )
+        val units = LengthPlan.suggestUnitCount("写一个30万字的长篇", ProjectType.SCENE, 8)
+        val plan = assertIs<LengthPlan.Ok>(
+            LengthPlan.parse("写一个30万字的长篇", ProjectType.SCENE, units),
+        )
+        assertEquals(4000, plan.unitTarget)
+    }
+
+    @Test
+    fun `显式每节字数时不改节数`() {
+        assertEquals(8, LengthPlan.suggestUnitCount("每节 5000 字，共 20 节", ProjectType.NOVEL, 8))
+    }
+
+    @Test
+    fun `没有总字数时保持原节数`() {
+        assertEquals(8, LengthPlan.suggestUnitCount("讲清楚指针", ProjectType.TEACHING, 8))
+    }
+
+    @Test
+    fun `总字数落在现有节数范围内时不增加节数`() {
+        // 4 万字 / 8 节 = 5000 字/节，低于上限，不用增加。
+        assertEquals(8, LengthPlan.suggestUnitCount("写一个4万字的小说", ProjectType.NOVEL, 8))
+    }
+
+    @Test
+    fun `极长的总字数有节数上限`() {
+        val huge = LengthPlan.suggestUnitCount("写10000000字的小说", ProjectType.NOVEL, 8)
+        assertEquals(LengthPlan.MAX_PLANNED_UNITS, huge)
+    }
 }
+

@@ -8,6 +8,8 @@ package com.aiclassroom.app.util
  */
 
 import com.aiclassroom.app.model.ChatMessage
+import com.aiclassroom.app.model.Classroom
+import com.aiclassroom.app.model.ConversationChapter
 import com.aiclassroom.app.model.KnowledgeFile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -88,6 +90,19 @@ internal fun mergeMemoryCards(cards: List<MemoryCard>): List<MemoryCard> = cards
         knownBy = versions.last().knownBy.distinct(), unknownBy = versions.last().unknownBy.distinct()
     ) }.sortedBy { it.endIndex }
 
+/**
+ * 合并常驻前提：去重、限长，保留最新的若干条。
+ *
+ * 以前 `buildLearningMemoryPack` 固定返回空前提，`room.corePremises` 每次都被清空，
+ * 2.4.0 的「常驻极简前提」名存实亡。这里提供增量合并，旧前提不丢、新前提追加。
+ */
+internal fun mergeCorePremises(existing: List<String>, incoming: List<String>): List<String> =
+    (existing + incoming)
+        .map { it.replace(Regex("\\s+"), " ").trim() }
+        .filter { it.length in 2..120 }
+        .distinct()
+        .takeLast(CORE_PREMISE_LIMIT)
+
 /** 必须先选事实最新版本，再做可见性过滤，防止已失效的公开版本重新浮出。 */
 internal fun latestMemoryCards(cards: List<MemoryCard>): List<MemoryCard> = cards
     .groupBy(::memoryFactKey).values.map { versions -> versions.maxByOrNull { it.endIndex }!! }
@@ -119,6 +134,38 @@ internal fun recallMemoryCards(
     }.sortedWith(compareByDescending<Pair<MemoryCard, Int>> { it.second }.thenByDescending { it.first.endIndex })
         .take(limit).map { it.first }
 }
+
+/**
+ * 记忆页展示用：当前视角能看到的章节。
+ *
+ * 作者视角看全部；角色视角只展示「范围内全部消息都对该角色可见」的章节 ——
+ * 否则章节摘要会把别的角色的私聊内容带出来。
+ * 还没有生成章节时，退回按当前视角可见的消息切出来的兜底章节。
+ */
+internal fun displayedChapters(room: Classroom, chapters: List<ConversationChapter>): List<ConversationChapter> {
+    val viewers = viewerIds(room)
+    if (chapters.isEmpty()) return fallbackChapters(visibleHistory(room, room.messages))
+    if (viewers == null) return chapters
+    return chapters.filter { chapter ->
+        val from = chapter.startIndex.coerceAtLeast(0)
+        val to = chapter.endIndex.coerceAtMost(room.messages.lastIndex)
+        from <= to && room.messages.subList(from, to + 1).all { message ->
+            message.audience.any { it in viewers }
+        }
+    }
+}
+
+/** 记忆页展示用：最新版本、当前视角可见的记忆卡片，最近的在前。 */
+internal fun displayedMemoryCards(room: Classroom): List<MemoryCard> {
+    val viewers = viewerIds(room)
+    return latestMemoryCards(room.memoryCards)
+        .filter { memoryVisibleTo(it, viewers) }
+        .sortedWith(compareByDescending<MemoryCard> { it.endIndex }.thenByDescending { it.priority })
+}
+
+/** 常驻前提只在作者视角展示：它可能包含作者私密设定。 */
+internal fun displayedPremises(room: Classroom): List<String> =
+    if (viewerIds(room) == null) room.corePremises.toList() else emptyList()
 
 internal fun extractKeywords(text: String): List<String> {
     val cleaned = text.lowercase(Locale.ROOT)
